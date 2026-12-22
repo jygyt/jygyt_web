@@ -1,0 +1,31 @@
+# IDE & OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Secrets & local env
+.env
+.env.local
+.env.*.local
+
+# Rust
+backend/target/
+**/*.rs.bk
+
+# Node / Frontend
+node_modules/
+frontend/*/node_modules/
+frontend/*/dist/
+frontend/*/src/routeTree.gen.ts
+*.log
+npm-debug.log*
+pnpm-debug.log*
+
+# Runtime data (keep structure only)
+data/uploads/icons/*
+!data/uploads/icons/.gitkeep
+data/uploads/wallpapers/*
+!data/uploads/wallpapers/.gitkeep
+data/*.db
+data/*.db-*

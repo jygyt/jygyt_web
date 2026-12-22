@@ -1,0 +1,444 @@
+import { useEffect, useRef, useState } from 'react';
+import { useForm } from 'react-hook-form';
+import { zodResolver } from '@hookform/resolvers/zod';
+import { z } from 'zod';
+import { Loader2, Sparkles, Upload } from 'lucide-react';
+import { toast } from 'sonner';
+import { Button } from '@/components/ui/button';
+import { Switch } from '@/components/ui/controls';
+import { Dialog, DialogDescription, DialogTitle, SheetContent } from '@/components/ui/dialog';
+import { Input, Textarea } from '@/components/ui/input';
+import { adminApi, type AdminGroupItem, type NavSite } from '@/lib/api';
+
+const siteSchema = z.object({
+  groupId: z.coerce.number().min(1, '请选择所属分类'),
+  title: z.string().trim().min(1, '请输入站点标题'),
+  description: z.string().default(''),
+  url: z.string().trim().url('请输入合法的 http/https 链接'),
+  intranetUrl: z.string().default(''),
+  repoUrl: z.string().default(''),
+  iconType: z.enum(['image', 'text', 'lucide']).default('text'),
+  iconValue: z.string().default(''),
+  iconBg: z.string().default('#059669'),
+  cardSize: z.enum(['1x1', '2x1', '2x2']).default('1x1'),
+  openMode: z.enum(['new_tab', 'current', 'iframe']).default('new_tab'),
+  tagsText: z.string().default(''),
+  isFeatured: z.boolean().default(false),
+  enableHealthCheck: z.boolean().default(false),
+  isVisible: z.boolean().default(true),
+});
+
+type SiteFormValues = z.infer<typeof siteSchema>;
+
+interface SiteSheetProps {
+  open: boolean;
+  site: NavSite | null;
+  groups: AdminGroupItem[];
+  onOpenChange: (open: boolean) => void;
+  onSaved: () => void;
+}
+
+export function SiteSheet({ open, site, groups, onOpenChange, onSaved }: SiteSheetProps) {
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [fetchingMeta, setFetchingMeta] = useState(false);
+  const [uploading, setUploading] = useState(false);
+
+  const form = useForm<SiteFormValues>({
+    resolver: zodResolver(siteSchema),
+    defaultValues: {
+      groupId: groups[0]?.id ?? 1,
+      title: '',
+      description: '',
+      url: '',
+      intranetUrl: '',
+      repoUrl: '',
+      iconType: 'text',
+      iconValue: '',
+      iconBg: '#059669',
+      cardSize: '1x1',
+      openMode: 'new_tab',
+      tagsText: '',
+      isFeatured: false,
+      enableHealthCheck: false,
+      isVisible: true,
+    },
+  });
+
+  useEffect(() => {
+    if (!open) return;
+    if (site) {
+      form.reset({
+        groupId: site.groupId,
+        title: site.title,
+        description: site.description,
+        url: site.url,
+        intranetUrl: site.intranetUrl ?? '',
+        repoUrl: site.repoUrl ?? '',
+        iconType: site.iconType,
+        iconValue: site.iconValue,
+        iconBg: site.iconBg || '#059669',
+        cardSize: site.cardSize,
+        openMode: site.openMode,
+        tagsText: Array.isArray(site.tags) ? site.tags.join(', ') : '',
+        isFeatured: site.isFeatured,
+        enableHealthCheck: site.enableHealthCheck,
+        isVisible: site.isVisible,
+      });
+    } else {
+      form.reset({
+        groupId: groups[0]?.id ?? 1,
+        title: '',
+        description: '',
+        url: '',
+        intranetUrl: '',
+        repoUrl: '',
+        iconType: 'text',
+        iconValue: '',
+        iconBg: '#059669',
+        cardSize: '1x1',
+        openMode: 'new_tab',
+        tagsText: '',
+        isFeatured: false,
+        enableHealthCheck: false,
+        isVisible: true,
+      });
+    }
+  }, [open, site, groups, form]);
+
+  const handleFetchMeta = async () => {
+    const rawUrl = form.getValues('url').trim();
+    if (!rawUrl) {
+      toast.error('请先输入目标网址');
+      return;
+    }
+    setFetchingMeta(true);
+    try {
+      const meta = await adminApi.fetchMeta(rawUrl);
+      if (meta.title && !form.getValues('title')) {
+        form.setValue('title', meta.title);
+      }
+      if (meta.description && !form.getValues('description')) {
+        form.setValue('description', meta.description);
+      }
+      if (meta.iconPath) {
+        form.setValue('iconType', 'image');
+        form.setValue('iconValue', meta.iconPath);
+      }
+      toast.success(meta.iconPath ? '已抓取标题、简介并本地缓存图标' : '已抓取标题与简介');
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : '抓取失败');
+    } finally {
+      setFetchingMeta(false);
+    }
+  };
+
+  const handleUploadIcon = async (file: File) => {
+    setUploading(true);
+    try {
+      const res = await adminApi.uploadFile('icon', file);
+      form.setValue('iconType', 'image');
+      form.setValue('iconValue', res.path);
+      toast.success('图标上传成功');
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : '上传失败');
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const onSubmit = async (values: SiteFormValues) => {
+    const tags = values.tagsText
+      .split(/[,，]/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+    const payload = {
+      groupId: values.groupId,
+      title: values.title,
+      description: values.description,
+      url: values.url,
+      intranetUrl: values.intranetUrl || null,
+      repoUrl: values.repoUrl || null,
+      iconType: values.iconType,
+      iconValue: values.iconValue,
+      iconBg: values.iconBg,
+      cardSize: values.cardSize,
+      openMode: values.openMode,
+      tags,
+      isFeatured: values.isFeatured,
+      enableHealthCheck: values.enableHealthCheck,
+      isVisible: values.isVisible,
+    };
+
+    try {
+      if (site) {
+        await adminApi.updateSite(site.id, payload);
+        toast.success(`已更新「${values.title}」`);
+      } else {
+        await adminApi.createSite(payload);
+        toast.success(`已新增「${values.title}」`);
+      }
+      onOpenChange(false);
+      onSaved();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : '保存失败');
+    }
+  };
+
+  const iconType = form.watch('iconType');
+  const iconValue = form.watch('iconValue');
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <SheetContent>
+        <div className="border-b border-border px-6 py-4">
+          <DialogTitle className="text-base font-semibold">
+            {site ? '编辑作品 / 资源' : '新增作品 / 资源'}
+          </DialogTitle>
+          <DialogDescription className="mt-0.5 text-xs text-muted-foreground">
+            支持自动抓取远程站点元信息与本地缓存 Favicon。
+          </DialogDescription>
+        </div>
+
+        <form
+          onSubmit={form.handleSubmit(onSubmit)}
+          className="flex flex-1 flex-col overflow-hidden"
+        >
+          <div className="flex-1 space-y-6 overflow-y-auto px-6 py-5">
+            {/* 基础信息组 */}
+            <section className="space-y-4">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                基础信息
+              </p>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-muted-foreground">访问链接 *</label>
+                <div className="flex gap-2">
+                  <Input placeholder="https://example.com" {...form.register('url')} />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={fetchingMeta}
+                    onClick={() => void handleFetchMeta()}
+                    className="h-9 shrink-0"
+                  >
+                    {fetchingMeta ? (
+                      <Loader2 className="size-3.5 animate-spin" />
+                    ) : (
+                      <Sparkles className="size-3.5" />
+                    )}
+                    抓图/简介
+                  </Button>
+                </div>
+                {form.formState.errors.url && (
+                  <p className="text-xs text-destructive">{form.formState.errors.url.message}</p>
+                )}
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-muted-foreground">标题 *</label>
+                  <Input placeholder="项目或站点名称" {...form.register('title')} />
+                  {form.formState.errors.title && (
+                    <p className="text-xs text-destructive">{form.formState.errors.title.message}</p>
+                  )}
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-muted-foreground">所属分类 *</label>
+                  <select
+                    {...form.register('groupId')}
+                    className="flex h-9 w-full rounded-md border border-input bg-card px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    {groups.map((g) => (
+                      <option key={g.id} value={g.id}>
+                        {g.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-muted-foreground">一句话简介</label>
+                <Textarea
+                  placeholder="简要说明项目亮点或用途（悬停与 2×1/2×2 大卡展示）"
+                  {...form.register('description')}
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-muted-foreground">
+                  标签（逗号分隔）
+                </label>
+                <Input placeholder="自研, 开源, Rust" {...form.register('tagsText')} />
+              </div>
+            </section>
+
+            {/* 图标与卡片规格 */}
+            <section className="space-y-4 border-t border-border pt-5">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                图标与展示形态
+              </p>
+
+              <div className="grid grid-cols-3 gap-3">
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-muted-foreground">图标类型</label>
+                  <select
+                    {...form.register('iconType')}
+                    className="flex h-9 w-full rounded-md border border-input bg-card px-2.5 text-sm"
+                  >
+                    <option value="image">图片 / Favicon</option>
+                    <option value="lucide">Lucide 图标</option>
+                    <option value="text">文字图标</option>
+                  </select>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-muted-foreground">卡片规格</label>
+                  <select
+                    {...form.register('cardSize')}
+                    className="flex h-9 w-full rounded-md border border-input bg-card px-2.5 text-sm"
+                  >
+                    <option value="1x1">1×1 标准图标</option>
+                    <option value="2x1">2×1 横向作品卡</option>
+                    <option value="2x2">2×2 重点大卡</option>
+                  </select>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-muted-foreground">打开方式</label>
+                  <select
+                    {...form.register('openMode')}
+                    className="flex h-9 w-full rounded-md border border-input bg-card px-2.5 text-sm"
+                  >
+                    <option value="new_tab">新标签页</option>
+                    <option value="current">当前窗口</option>
+                    <option value="iframe">内嵌弹窗</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-muted-foreground">
+                  {iconType === 'image'
+                    ? '图标地址（支持本地上传或外链）'
+                    : iconType === 'lucide'
+                      ? 'Lucide 图标名（如 Compass、Code2、Rocket）'
+                      : '文字内容（1~2 字）'}
+                </label>
+                <div className="flex items-center gap-2">
+                  <Input {...form.register('iconValue')} placeholder={iconType === 'image' ? '/uploads/icons/...' : ''} />
+                  {iconType === 'image' && (
+                    <>
+                      <input
+                        ref={fileRef}
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          if (file) void handleUploadIcon(file);
+                          e.target.value = '';
+                        }}
+                      />
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={uploading}
+                        onClick={() => fileRef.current?.click()}
+                        className="h-9 shrink-0"
+                      >
+                        <Upload className="size-3.5" />
+                        上传
+                      </Button>
+                    </>
+                  )}
+                </div>
+                {iconType === 'image' && iconValue && (
+                  <div className="mt-2 flex items-center gap-2">
+                    <img
+                      src={iconValue}
+                      alt="预览"
+                      className="size-10 rounded-lg border border-border object-contain p-1"
+                    />
+                    <span className="truncate text-xs text-muted-foreground">{iconValue}</span>
+                  </div>
+                )}
+              </div>
+
+              {iconType !== 'image' && (
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-muted-foreground">图标底色</label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="color"
+                      value={form.watch('iconBg') || '#059669'}
+                      onChange={(e) => form.setValue('iconBg', e.target.value)}
+                      className="h-9 w-12 cursor-pointer rounded border border-input bg-card p-1"
+                    />
+                    <Input {...form.register('iconBg')} className="max-w-[140px] font-mono text-xs" />
+                  </div>
+                </div>
+              )}
+            </section>
+
+            {/* 扩展地址与开关 */}
+            <section className="space-y-4 border-t border-border pt-5">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                扩展链接与状态
+              </p>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-muted-foreground">内网地址（可选）</label>
+                  <Input placeholder="http://192.168.1.10:3000" {...form.register('intranetUrl')} />
+                </div>
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-muted-foreground">源码仓库（可选）</label>
+                  <Input placeholder="https://github.com/..." {...form.register('repoUrl')} />
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <div className="flex items-center justify-between rounded-md bg-muted/40 px-3 py-2">
+                  <span className="text-xs font-medium">在前台公开显示</span>
+                  <Switch
+                    checked={form.watch('isVisible')}
+                    onCheckedChange={(v) => form.setValue('isVisible', v)}
+                  />
+                </div>
+                <div className="flex items-center justify-between rounded-md bg-muted/40 px-3 py-2">
+                  <span className="text-xs font-medium">标记为重点推荐作品</span>
+                  <Switch
+                    checked={form.watch('isFeatured')}
+                    onCheckedChange={(v) => form.setValue('isFeatured', v)}
+                  />
+                </div>
+                <div className="flex items-center justify-between rounded-md bg-muted/40 px-3 py-2">
+                  <span className="text-xs font-medium">开启后端在线状态探活</span>
+                  <Switch
+                    checked={form.watch('enableHealthCheck')}
+                    onCheckedChange={(v) => form.setValue('enableHealthCheck', v)}
+                  />
+                </div>
+              </div>
+            </section>
+          </div>
+
+          <div className="flex items-center justify-end gap-2 border-t border-border px-6 py-3.5">
+            <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
+              取消
+            </Button>
+            <Button type="submit" disabled={form.formState.isSubmitting}>
+              {form.formState.isSubmitting && <Loader2 className="size-4 animate-spin" />}
+              {site ? '保存修改' : '确认创建'}
+            </Button>
+          </div>
+        </form>
+      </SheetContent>
+    </Dialog>
+  );
+}

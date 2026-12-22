@@ -1,0 +1,236 @@
+export interface ApiResponse<T> {
+  code: number;
+  message: string;
+  data: T;
+}
+
+export interface UserProfile {
+  id: number;
+  username: string;
+  nickname: string;
+  roles: string[];
+}
+
+export interface AdminGroupItem {
+  id: number;
+  name: string;
+  icon: string;
+  sortOrder: number;
+  isVisible: boolean;
+  siteCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface NavSite {
+  id: number;
+  groupId: number;
+  title: string;
+  description: string;
+  url: string;
+  intranetUrl: string | null;
+  repoUrl: string | null;
+  iconType: 'image' | 'text' | 'lucide';
+  iconValue: string;
+  iconBg: string;
+  cardSize: '1x1' | '2x1' | '2x2';
+  openMode: 'new_tab' | 'current' | 'iframe';
+  tags: string[];
+  isFeatured: boolean;
+  enableHealthCheck: boolean;
+  healthStatus: 'up' | 'down' | 'unknown';
+  latencyMs: number | null;
+  lastCheckedAt: string | null;
+  sortOrder: number;
+  isVisible: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface NavSnapshotSummary {
+  id: number;
+  summary: string;
+  operatorId: number | null;
+  groupCount: number;
+  siteCount: number;
+  createdAt: string;
+}
+
+export interface DashboardStats {
+  totalSites: number;
+  visibleSites: number;
+  featuredSites: number;
+  totalGroups: number;
+  healthUp: number;
+  healthDown: number;
+  healthUnknown: number;
+  unhealthySites: NavSite[];
+  recentSnapshots: NavSnapshotSummary[];
+}
+
+export interface MediaFileItem {
+  path: string;
+  filename: string;
+  category: string;
+  sizeBytes: number;
+  inUse: boolean;
+  modifiedAt: string | null;
+}
+
+export interface SessionInfo {
+  tokenMasked: string;
+  token: string;
+  isCurrent: boolean;
+  timeoutSecs: number;
+}
+
+export interface FetchedMeta {
+  title: string;
+  description: string;
+  iconPath: string | null;
+}
+
+export type SettingsMap = Record<string, Record<string, unknown>>;
+
+export class ApiError extends Error {
+  status: number;
+  code: number;
+
+  constructor(status: number, code: number, message: string) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const isFormData = init?.body instanceof FormData;
+  const res = await fetch(path, {
+    credentials: 'include',
+    ...init,
+    headers: {
+      ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
+      ...(init?.headers ?? {}),
+    },
+  });
+
+  if (res.status === 401) {
+    if (!window.location.pathname.endsWith('/login')) {
+      window.location.assign('/admin/login');
+    }
+    throw new ApiError(401, 40101, '登录已过期，请重新登录');
+  }
+
+  let json: ApiResponse<T> | null = null;
+  try {
+    json = (await res.json()) as ApiResponse<T>;
+  } catch {
+    throw new ApiError(res.status, res.status, `请求失败 (${res.status})`);
+  }
+
+  if (!res.ok || json.code !== 0) {
+    throw new ApiError(res.status, json.code, json.message || `请求失败 (${res.status})`);
+  }
+  return json.data;
+}
+
+export const adminApi = {
+  // Auth
+  login: (username: string, password: string) =>
+    request<{ tokenName: string; tokenValue: string; user: UserProfile }>('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ username, password }),
+    }),
+  logout: () => request<boolean>('/api/auth/logout', { method: 'POST' }),
+  me: async (): Promise<UserProfile | null> => {
+    const res = await fetch('/api/auth/me', { credentials: 'include' });
+    if (res.status === 401) return null;
+    if (!res.ok) return null;
+    const json = (await res.json()) as ApiResponse<UserProfile>;
+    return json.code === 0 ? json.data : null;
+  },
+  changePassword: (oldPassword: string, newPassword: string) =>
+    request<boolean>('/api/auth/password', {
+      method: 'PUT',
+      body: JSON.stringify({ oldPassword, newPassword }),
+    }),
+
+  // Dashboard
+  getDashboardStats: () => request<DashboardStats>('/api/admin/dashboard/stats'),
+
+  // Groups
+  listGroups: () => request<AdminGroupItem[]>('/api/admin/groups'),
+  createGroup: (body: { name: string; icon: string; isVisible: boolean }) =>
+    request<AdminGroupItem>('/api/admin/groups', { method: 'POST', body: JSON.stringify(body) }),
+  updateGroup: (id: number, body: { name: string; icon: string; isVisible: boolean }) =>
+    request<AdminGroupItem>(`/api/admin/groups/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  deleteGroup: (id: number) => request<boolean>(`/api/admin/groups/${id}`, { method: 'DELETE' }),
+  reorderGroups: (ids: number[]) =>
+    request<boolean>('/api/admin/groups/reorder', {
+      method: 'PUT',
+      body: JSON.stringify({ ids }),
+    }),
+
+  // Sites
+  listSites: (params?: { groupId?: number; q?: string }) => {
+    const sp = new URLSearchParams();
+    if (params?.groupId) sp.set('groupId', String(params.groupId));
+    if (params?.q) sp.set('q', params.q);
+    const qs = sp.toString();
+    return request<NavSite[]>(`/api/admin/sites${qs ? `?${qs}` : ''}`);
+  },
+  createSite: (body: Record<string, unknown>) =>
+    request<NavSite>('/api/admin/sites', { method: 'POST', body: JSON.stringify(body) }),
+  updateSite: (id: number, body: Record<string, unknown>) =>
+    request<NavSite>(`/api/admin/sites/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
+  deleteSite: (id: number) => request<boolean>(`/api/admin/sites/${id}`, { method: 'DELETE' }),
+  batchSites: (body: {
+    ids: number[];
+    action: 'show' | 'hide' | 'delete' | 'move';
+    targetGroupId?: number;
+  }) => request<number>('/api/admin/sites/batch', { method: 'POST', body: JSON.stringify(body) }),
+  reorderSites: (items: Array<{ id: number; groupId: number; sortOrder: number }>) =>
+    request<boolean>('/api/admin/sites/reorder', {
+      method: 'PUT',
+      body: JSON.stringify({ items }),
+    }),
+
+  // Meta & Upload & Media
+  fetchMeta: (url: string) =>
+    request<FetchedMeta>('/api/admin/fetch-meta', {
+      method: 'POST',
+      body: JSON.stringify({ url }),
+    }),
+  uploadFile: (type: 'icon' | 'wallpaper', file: File) => {
+    const fd = new FormData();
+    fd.append('type', type);
+    fd.append('file', file);
+    return request<{ path: string }>('/api/admin/upload', { method: 'POST', body: fd });
+  },
+  listMedia: () => request<MediaFileItem[]>('/api/admin/media'),
+  deleteMedia: (path: string) =>
+    request<boolean>(`/api/admin/media?path=${encodeURIComponent(path)}`, { method: 'DELETE' }),
+  cleanupMedia: () => request<number>('/api/admin/media/cleanup', { method: 'POST' }),
+
+  // Settings
+  getSettings: () => request<SettingsMap>('/api/admin/settings'),
+  updateSettings: (payload: SettingsMap) =>
+    request<boolean>('/api/admin/settings', { method: 'PUT', body: JSON.stringify(payload) }),
+
+  // Snapshots & Backup
+  listSnapshots: () => request<NavSnapshotSummary[]>('/api/admin/snapshots'),
+  restoreSnapshot: (id: number) =>
+    request<boolean>(`/api/admin/snapshots/${id}/restore`, { method: 'POST' }),
+  exportBackup: () => request<Record<string, unknown>>('/api/admin/backup/export'),
+  importBackup: (payload: Record<string, unknown>) =>
+    request<boolean>('/api/admin/backup/import', { method: 'POST', body: JSON.stringify(payload) }),
+
+  // Health & Sessions
+  runHealthCheck: () => request<number>('/api/admin/health-check/run', { method: 'POST' }),
+  listSessions: () => request<SessionInfo[]>('/api/admin/sessions'),
+  kickSession: (token: string) =>
+    request<boolean>(`/api/admin/sessions/${encodeURIComponent(token)}`, { method: 'DELETE' }),
+};

@@ -1,0 +1,70 @@
+/* 前台 Portal 与后台 Shadcn Admin 共享语义 Design Tokens（OKLCH + zinc 单一中性色族） */
+:root {
+  --background: oklch(0.985 0 0);
+  --foreground: oklch(0.141 0.005 285.8);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.141 0.005 285.8);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.141 0.005 285.8);
+
+  --primary: oklch(0.546 0.149 162.5);
+  --primary-foreground: oklch(1 0 0);
+  --secondary: oklch(0.967 0.001 286.4);
+  --secondary-foreground: oklch(0.21 0.006 285.9);
+  --muted: oklch(0.967 0.001 286.4);
+  --muted-foreground: oklch(0.552 0.016 285.9);
+  --accent: oklch(0.967 0.001 286.4);
+  --accent-foreground: oklch(0.21 0.006 285.9);
+  --destructive: oklch(0.577 0.245 27.3);
+  --destructive-foreground: oklch(1 0 0);
+
+  --border: oklch(0.92 0.004 286.3);
+  --input: oklch(0.92 0.004 286.3);
+  --ring: oklch(0.546 0.149 162.5);
+
+  --radius-sm: 0.375rem;
+  --radius-md: 0.5rem;
+  --radius-lg: 0.75rem;
+  --sidebar-width: 15rem;
+  --transition-fast: 150ms;
+  --transition-base: 180ms;
+
+  /* 前台壁纸玻璃态前景专用 Token */
+  --portal-glass-bg: oklch(1 0 0 / 0.14);
+  --portal-glass-bg-hover: oklch(1 0 0 / 0.2);
+  --portal-glass-border: oklch(1 0 0 / 0.2);
+  --portal-surface-dark: oklch(0.14 0.005 285.8 / 0.9);
+  --portal-text-shadow: 0 1px 6px oklch(0 0 0 / 0.45);
+}
+
+.dark {
+  --background: oklch(0.141 0.005 285.8);
+  --foreground: oklch(0.985 0 0);
+  --card: oklch(0.21 0.006 285.9);
+  --card-foreground: oklch(0.985 0 0);
+  --popover: oklch(0.21 0.006 285.9);
+  --popover-foreground: oklch(0.985 0 0);
+
+  --primary: oklch(0.696 0.17 162.5);
+  --primary-foreground: oklch(0.141 0.005 285.8);
+  --secondary: oklch(0.274 0.006 286.0);
+  --secondary-foreground: oklch(0.985 0 0);
+  --muted: oklch(0.274 0.006 286.0);
+  --muted-foreground: oklch(0.705 0.015 286.1);
+  --accent: oklch(0.274 0.006 286.0);
+  --accent-foreground: oklch(0.985 0 0);
+  --destructive: oklch(0.637 0.237 25.3);
+  --destructive-foreground: oklch(0.985 0 0);
+
+  --border: oklch(0.274 0.006 286.0);
+  --input: oklch(0.274 0.006 286.0);
+  --ring: oklch(0.696 0.17 162.5);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
