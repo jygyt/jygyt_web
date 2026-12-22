@@ -1,16 +1,16 @@
-FROM rust:1-bookworm AS chef
-RUN cargo install cargo-chef --locked
+FROM rust:1-bookworm AS builder
 WORKDIR /app
 
-FROM chef AS planner
-COPY . .
-RUN cargo chef prepare --recipe-path recipe.json
+# 先编译依赖层以复用 Docker 缓存
+COPY Cargo.toml Cargo.lock ./
+RUN mkdir -p src && echo "fn main() {}" > src/main.rs \
+    && cargo build --release \
+    && rm -rf src
 
-FROM chef AS builder
-COPY --from=planner /app/recipe.json recipe.json
-RUN cargo chef cook --release --recipe-path recipe.json
-COPY . .
-RUN cargo build --release --bin nav-backend
+# 再编译真实业务代码与 SQL 迁移
+COPY migrations ./migrations
+COPY src ./src
+RUN touch src/main.rs && cargo build --release --bin nav-backend
 
 FROM debian:bookworm-slim AS runtime
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates wget \

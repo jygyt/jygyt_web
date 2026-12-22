@@ -2,7 +2,7 @@ FROM node:22-alpine AS portal-builder
 WORKDIR /app/portal
 COPY shared /app/shared
 COPY portal/package*.json ./
-RUN npm install
+RUN npm ci --no-audit --no-fund
 COPY portal/ .
 RUN npm run build
 
@@ -10,7 +10,7 @@ FROM node:22-alpine AS admin-builder
 WORKDIR /app/admin
 COPY shared /app/shared
 COPY admin/package*.json ./
-RUN npm install
+RUN npm ci --no-audit --no-fund
 COPY admin/ .
 RUN npm run build
 
