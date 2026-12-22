@@ -1,12 +1,20 @@
-import { Eye, EyeOff, Globe, Network, Shield, SlidersHorizontal } from 'lucide-react';
+import { Download, Eye, EyeOff, Globe, Network, Shield, SlidersHorizontal } from 'lucide-react';
 import { toast } from 'sonner';
 import { useLocalPrefStore } from '@/stores/useLocalPrefStore';
 
 interface TopBarActionsProps {
+  softwareActive: boolean;
+  softwareCount: number;
+  onToggleSoftware: () => void;
   onOpenPrefs: () => void;
 }
 
-export function TopBarActions({ onOpenPrefs }: TopBarActionsProps) {
+export function TopBarActions({
+  softwareActive,
+  softwareCount,
+  onToggleSoftware,
+  onOpenPrefs,
+}: TopBarActionsProps) {
   const minimalMode = useLocalPrefStore((s) => s.minimalMode);
   const toggleMinimalMode = useLocalPrefStore((s) => s.toggleMinimalMode);
   const networkMode = useLocalPrefStore((s) => s.networkMode);
@@ -14,6 +22,25 @@ export function TopBarActions({ onOpenPrefs }: TopBarActionsProps) {
 
   return (
     <div className="fixed right-4 top-4 z-30 flex items-center gap-2">
+      <button
+        type="button"
+        onClick={onToggleSoftware}
+        aria-label={softwareActive ? '返回网站导航' : '打开软件下载中心'}
+        title={softwareActive ? '返回网站导航' : '软件下载中心'}
+        className={`portal-glass inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 ${
+          softwareActive
+            ? 'border-emerald-400/60 bg-emerald-500/25 text-emerald-200'
+            : 'text-white hover:bg-white/25'
+        }`}
+      >
+        <Download className="size-3.5" />
+        <span className="hidden sm:inline">软件下载</span>
+        {softwareCount > 0 && (
+          <span className="rounded-full bg-white/15 px-1.5 text-[10px] tabular-nums">
+            {softwareCount}
+          </span>
+        )}
+      </button>
       <button
         type="button"
         onClick={() => {

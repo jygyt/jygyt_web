@@ -8,6 +8,8 @@ use serde_json::{Map, Value, json};
 
 use crate::error::{ApiResponse, AppResult};
 use crate::models::{NavGroup, NavSite};
+use crate::models::software::SoftwareAppWithReleases;
+use crate::routes::software::fetch_public_software_with_releases;
 use crate::services::suggest_proxy::fetch_suggestions;
 use crate::state::AppState;
 
@@ -31,6 +33,7 @@ struct BootstrapResponse {
     settings: Map<String, Value>,
     groups: Vec<NavGroup>,
     sites: Vec<NavSite>,
+    software: Vec<SoftwareAppWithReleases>,
 }
 
 async fn bootstrap(State(state): State<AppState>) -> AppResult<Json<ApiResponse<BootstrapResponse>>> {
@@ -61,10 +64,13 @@ async fn bootstrap(State(state): State<AppState>) -> AppResult<Json<ApiResponse<
     .fetch_all(&state.pool)
     .await?;
 
+    let software = fetch_public_software_with_releases(&state.pool).await?;
+
     Ok(ApiResponse::ok(BootstrapResponse {
         settings,
         groups,
         sites,
+        software,
     }))
 }
 

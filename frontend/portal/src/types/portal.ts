@@ -69,10 +69,48 @@ export interface NavSite {
   isVisible: boolean;
 }
 
+export interface SoftwareRelease {
+  id: number;
+  appId: number;
+  version: string;
+  platform: 'windows' | 'macos' | 'linux' | 'android' | 'ios' | 'all';
+  arch: string;
+  sourceType: 'local' | 'external';
+  filePath: string;
+  fileName: string;
+  fileSize: number;
+  sha256: string;
+  changelog: string;
+  downloadCount: number;
+  isLatest: boolean;
+  isVisible: boolean;
+  createdAt: string;
+}
+
+export interface SoftwareApp {
+  id: number;
+  slug: string;
+  name: string;
+  summary: string;
+  description: string;
+  iconType: 'image' | 'text' | 'lucide';
+  iconValue: string;
+  iconBg: string;
+  homepageUrl: string | null;
+  repoUrl: string | null;
+  tags: string[];
+  totalDownloads: number;
+  sortOrder: number;
+  isFeatured: boolean;
+  isVisible: boolean;
+  releases: SoftwareRelease[];
+}
+
 export interface BootstrapData {
   settings: PortalSettings;
   groups: NavGroup[];
   sites: NavSite[];
+  software: SoftwareApp[];
 }
 
 export interface ApiResponse<T> {

@@ -9,6 +9,7 @@ import {
   Image,
   LayoutDashboard,
   Moon,
+  Package,
   Search,
   Settings,
   Sun,
@@ -37,7 +38,7 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [open, onOpenChange]);
 
-  const go = (to: '/' | '/sites' | '/groups' | '/media' | '/snapshots' | '/settings') => {
+  const go = (to: '/' | '/sites' | '/software' | '/groups' | '/media' | '/snapshots' | '/settings') => {
     onOpenChange(false);
     setSearch('');
     void navigate({ to });
@@ -81,6 +82,13 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
               >
                 <Globe className="size-4 text-muted-foreground" />
                 <span>作品与资源管理</span>
+              </Command.Item>
+              <Command.Item
+                onSelect={() => go('/software')}
+                className="flex cursor-pointer items-center gap-2 rounded-md px-2.5 py-2 text-sm aria-selected:bg-accent"
+              >
+                <Package className="size-4 text-muted-foreground" />
+                <span>软件发布与下载管理</span>
               </Command.Item>
               <Command.Item
                 onSelect={() => go('/groups')}

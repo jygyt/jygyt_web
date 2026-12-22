@@ -1,16 +1,18 @@
 import { useState } from 'react';
-import { LayoutGrid, Menu, X } from 'lucide-react';
+import { Download, LayoutGrid, Menu, X } from 'lucide-react';
+import type { ActiveNavView } from '@/stores/usePortalStore';
 import type { NavGroup } from '@/types/portal';
 import { resolveLucideIcon } from '@/utils/iconFallback';
 
 interface SideNavProps {
   groups: NavGroup[];
-  activeGroupId: number | 'all';
+  softwareCount: number;
+  activeGroupId: ActiveNavView;
   autoHide: boolean;
-  onSelect: (id: number | 'all') => void;
+  onSelect: (id: ActiveNavView) => void;
 }
 
-export function SideNav({ groups, activeGroupId, autoHide, onSelect }: SideNavProps) {
+export function SideNav({ groups, softwareCount, activeGroupId, autoHide, onSelect }: SideNavProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
 
   const navItems = (
@@ -30,6 +32,31 @@ export function SideNav({ groups, activeGroupId, autoHide, onSelect }: SideNavPr
         <LayoutGrid className="size-4 shrink-0" />
         <span className="truncate">全部作品</span>
       </button>
+
+      <button
+        type="button"
+        onClick={() => {
+          onSelect('software');
+          setMobileOpen(false);
+        }}
+        className={`flex items-center justify-between gap-2 rounded-lg border-l-2 px-3 py-2 text-left text-sm transition-colors ${
+          activeGroupId === 'software'
+            ? 'border-emerald-400 bg-white/15 font-medium text-white'
+            : 'border-transparent text-zinc-300 hover:bg-white/10 hover:text-white'
+        }`}
+      >
+        <span className="flex min-w-0 items-center gap-2.5">
+          <Download className="size-4 shrink-0" />
+          <span className="truncate">软件下载</span>
+        </span>
+        {softwareCount > 0 && (
+          <span className="rounded-full bg-white/12 px-1.5 py-0.5 text-[10px] tabular-nums text-zinc-200">
+            {softwareCount}
+          </span>
+        )}
+      </button>
+
+      {groups.length > 0 && <div className="my-1 h-px bg-white/10" />}
 
       {groups.map((group) => {
         const Icon = resolveLucideIcon(group.icon);

@@ -90,6 +90,46 @@ export interface FetchedMeta {
   iconPath: string | null;
 }
 
+export interface SoftwareRelease {
+  id: number;
+  appId: number;
+  version: string;
+  platform: 'windows' | 'macos' | 'linux' | 'android' | 'ios' | 'all';
+  arch: string;
+  sourceType: 'local' | 'external';
+  filePath: string;
+  fileName: string;
+  fileSize: number;
+  sha256: string;
+  changelog: string;
+  downloadCount: number;
+  isLatest: boolean;
+  isVisible: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SoftwareApp {
+  id: number;
+  slug: string;
+  name: string;
+  summary: string;
+  description: string;
+  iconType: 'image' | 'text' | 'lucide';
+  iconValue: string;
+  iconBg: string;
+  homepageUrl: string | null;
+  repoUrl: string | null;
+  tags: string[];
+  totalDownloads: number;
+  sortOrder: number;
+  isFeatured: boolean;
+  isVisible: boolean;
+  createdAt: string;
+  updatedAt: string;
+  releases: SoftwareRelease[];
+}
+
 export type SettingsMap = Record<string, Record<string, unknown>>;
 
 export class ApiError extends Error {
@@ -233,4 +273,62 @@ export const adminApi = {
   listSessions: () => request<SessionInfo[]>('/api/admin/sessions'),
   kickSession: (token: string) =>
     request<boolean>(`/api/admin/sessions/${encodeURIComponent(token)}`, { method: 'DELETE' }),
+
+  // Software Apps & Releases
+  listSoftware: () => request<SoftwareApp[]>('/api/admin/software'),
+  createSoftwareApp: (body: Record<string, unknown>) =>
+    request<SoftwareApp>('/api/admin/software', { method: 'POST', body: JSON.stringify(body) }),
+  updateSoftwareApp: (id: number, body: Record<string, unknown>) =>
+    request<SoftwareApp>(`/api/admin/software/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  deleteSoftwareApp: (id: number) =>
+    request<boolean>(`/api/admin/software/${id}`, { method: 'DELETE' }),
+  createExternalRelease: (appId: number, body: Record<string, unknown>) =>
+    request<SoftwareRelease>(`/api/admin/software/${appId}/releases/external`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  updateRelease: (releaseId: number, body: Record<string, unknown>) =>
+    request<SoftwareRelease>(`/api/admin/software/releases/${releaseId}`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  deleteRelease: (releaseId: number) =>
+    request<boolean>(`/api/admin/software/releases/${releaseId}`, { method: 'DELETE' }),
+  uploadSoftwareRelease: (
+    appId: number,
+    formData: FormData,
+    onProgress?: (percent: number) => void,
+  ): Promise<SoftwareRelease> =>
+    new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', `/api/admin/software/${appId}/releases/upload`);
+      xhr.withCredentials = true;
+      xhr.upload.onprogress = (evt) => {
+        if (evt.lengthComputable && onProgress) {
+          onProgress(Math.round((evt.loaded / evt.total) * 100));
+        }
+      };
+      xhr.onload = () => {
+        if (xhr.status === 401) {
+          window.location.assign('/admin/login');
+          reject(new ApiError(401, 40101, '登录已过期，请重新登录'));
+          return;
+        }
+        try {
+          const json = JSON.parse(xhr.responseText) as ApiResponse<SoftwareRelease>;
+          if (xhr.status >= 200 && xhr.status < 300 && json.code === 0) {
+            resolve(json.data);
+          } else {
+            reject(new ApiError(xhr.status, json.code ?? xhr.status, json.message || '上传失败'));
+          }
+        } catch {
+          reject(new ApiError(xhr.status, xhr.status, `上传失败 (${xhr.status})`));
+        }
+      };
+      xhr.onerror = () => reject(new Error('网络错误，上传中断'));
+      xhr.send(formData);
+    }),
 };

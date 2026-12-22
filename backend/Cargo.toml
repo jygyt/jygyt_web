@@ -18,6 +18,7 @@ sa-token-plugin-axum = { version = "0.2.1", features = ["axum-08", "memory", "re
 # Security & utilities
 argon2 = "0.5"
 rand_core = { version = "0.6", features = ["getrandom"] }
+sha2 = "0.10"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 chrono = { version = "0.4", features = ["serde"] }

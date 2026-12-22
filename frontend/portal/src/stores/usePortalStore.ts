@@ -1,6 +1,8 @@
 import { create } from 'zustand';
 import { fetchBootstrap } from '@/api/public';
-import type { NavGroup, NavSite, PortalSettings } from '@/types/portal';
+import type { NavGroup, NavSite, PortalSettings, SoftwareApp } from '@/types/portal';
+
+export type ActiveNavView = number | 'all' | 'software';
 
 interface PortalState {
   loading: boolean;
@@ -8,9 +10,10 @@ interface PortalState {
   settings: PortalSettings;
   groups: NavGroup[];
   sites: NavSite[];
-  activeGroupId: number | 'all';
+  software: SoftwareApp[];
+  activeGroupId: ActiveNavView;
   load: () => Promise<void>;
-  setActiveGroupId: (id: number | 'all') => void;
+  setActiveGroupId: (id: ActiveNavView) => void;
 }
 
 export const usePortalStore = create<PortalState>((set) => ({
@@ -19,6 +22,7 @@ export const usePortalStore = create<PortalState>((set) => ({
   settings: {},
   groups: [],
   sites: [],
+  software: [],
   activeGroupId: 'all',
   load: async () => {
     set({ loading: true, error: null });
@@ -32,6 +36,7 @@ export const usePortalStore = create<PortalState>((set) => ({
         settings: data.settings,
         groups: data.groups,
         sites: data.sites,
+        software: data.software ?? [],
       });
     } catch (err) {
       set({

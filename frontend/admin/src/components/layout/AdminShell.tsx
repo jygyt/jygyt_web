@@ -12,6 +12,7 @@ import {
   LogOut,
   Menu,
   Moon,
+  Package,
   Search,
   Settings,
   Sun,
@@ -31,6 +32,7 @@ const NAV_GROUPS = [
     items: [
       { to: '/' as const, label: '概览仪表盘', icon: LayoutDashboard },
       { to: '/sites' as const, label: '作品与资源', icon: Globe },
+      { to: '/software' as const, label: '软件发布', icon: Package },
       { to: '/groups' as const, label: '分类管理', icon: FolderKanban },
       { to: '/media' as const, label: '素材库', icon: Image },
     ],

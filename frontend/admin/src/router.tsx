@@ -14,6 +14,7 @@ import { MediaPage } from '@/pages/MediaPage';
 import { SettingsPage } from '@/pages/SettingsPage';
 import { SitesPage } from '@/pages/SitesPage';
 import { SnapshotsPage } from '@/pages/SnapshotsPage';
+import { SoftwarePage } from '@/pages/SoftwarePage';
 
 const rootRoute = createRootRoute({
   component: () => <Outlet />,
@@ -59,6 +60,12 @@ const sitesRoute = createRoute({
   component: SitesPage,
 });
 
+const softwareRoute = createRoute({
+  getParentRoute: () => authLayoutRoute,
+  path: '/software',
+  component: SoftwarePage,
+});
+
 const groupsRoute = createRoute({
   getParentRoute: () => authLayoutRoute,
   path: '/groups',
@@ -88,6 +95,7 @@ const routeTree = rootRoute.addChildren([
   authLayoutRoute.addChildren([
     dashboardRoute,
     sitesRoute,
+    softwareRoute,
     groupsRoute,
     mediaRoute,
     snapshotsRoute,

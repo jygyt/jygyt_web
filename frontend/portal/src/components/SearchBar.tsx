@@ -3,25 +3,29 @@ import { ChevronDown, Clock, CornerDownLeft, Search, Trash2, X } from 'lucide-re
 import { fetchSearchSuggestions } from '@/api/public';
 import { getSearchEngine, SEARCH_ENGINES } from '@/config/searchEngines';
 import { useLocalPrefStore } from '@/stores/useLocalPrefStore';
-import type { NavSite } from '@/types/portal';
+import type { NavSite, SoftwareApp } from '@/types/portal';
 import { pickFallbackColor, resolveLucideIcon } from '@/utils/iconFallback';
 
 interface SearchBarProps {
   sites: NavSite[];
+  software: SoftwareApp[];
   defaultEngineId: string;
   enableSuggest: boolean;
   enableLocalFilter: boolean;
   openInNewTab: boolean;
   onOpenSite: (site: NavSite) => void;
+  onSelectSoftware: (app: SoftwareApp) => void;
 }
 
 export function SearchBar({
   sites,
+  software,
   defaultEngineId,
   enableSuggest,
   enableLocalFilter,
   openInNewTab,
   onOpenSite,
+  onSelectSoftware,
 }: SearchBarProps) {
   const selectedEngineId = useLocalPrefStore((s) => s.selectedEngineId);
   const setSelectedEngineId = useLocalPrefStore((s) => s.setSelectedEngineId);
@@ -107,6 +111,20 @@ export function SearchBar({
       .slice(0, 6);
   }, [enableLocalFilter, query, sites]);
 
+  const matchedSoftware = useMemo(() => {
+    if (!enableLocalFilter) return [];
+    const kw = query.trim().toLowerCase();
+    if (!kw) return [];
+    return software
+      .filter(
+        (a) =>
+          a.name.toLowerCase().includes(kw) ||
+          a.summary.toLowerCase().includes(kw) ||
+          a.tags.some((t) => t.toLowerCase().includes(kw)),
+      )
+      .slice(0, 4);
+  }, [enableLocalFilter, query, software]);
+
   const runSearch = (rawTerm: string) => {
     const term = rawTerm.trim();
     if (!term) return;
@@ -124,6 +142,7 @@ export function SearchBar({
     focused &&
     !engineOpen &&
     (matchedSites.length > 0 ||
+      matchedSoftware.length > 0 ||
       suggestions.length > 0 ||
       (!query.trim() && searchHistory.length > 0));
 
@@ -232,12 +251,50 @@ export function SearchBar({
       {/* 站内作品即时匹配 + 搜索联想 / 历史 */}
       {showDropdown && (
         <div className="portal-glass-panel absolute left-0 right-0 top-14 z-30 overflow-hidden rounded-2xl shadow-2xl">
-          {matchedSites.length > 0 && (
+          {(matchedSites.length > 0 || matchedSoftware.length > 0) && (
             <div className="border-b border-white/10 p-3">
               <div className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-                站内匹配作品 ({matchedSites.length})
+                站内匹配作品与软件 ({matchedSites.length + matchedSoftware.length})
               </div>
               <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+                {matchedSoftware.map((app) => {
+                  const Icon = resolveLucideIcon(app.iconValue);
+                  return (
+                    <button
+                      key={`sw-${app.id}`}
+                      type="button"
+                      onClick={() => {
+                        onSelectSoftware(app);
+                        setFocused(false);
+                      }}
+                      className="flex items-center gap-2 rounded-xl px-2.5 py-2 text-left transition-colors hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
+                    >
+                      <span
+                        className="flex size-7 shrink-0 items-center justify-center rounded-lg text-xs font-semibold text-white"
+                        style={{
+                          backgroundColor:
+                            app.iconType === 'image'
+                              ? 'rgba(255,255,255,0.12)'
+                              : app.iconBg || pickFallbackColor(app.name),
+                        }}
+                      >
+                        {app.iconType === 'image' && app.iconValue ? (
+                          <img src={app.iconValue} alt="" className="size-5 rounded object-contain" />
+                        ) : app.iconType === 'lucide' ? (
+                          <Icon className="size-4" />
+                        ) : (
+                          app.iconValue || app.name.slice(0, 1)
+                        )}
+                      </span>
+                      <span className="min-w-0 flex-1 truncate text-xs font-medium text-zinc-100">
+                        {app.name}
+                      </span>
+                      <span className="shrink-0 rounded bg-emerald-500/25 px-1 text-[9px] text-emerald-200">
+                        软件
+                      </span>
+                    </button>
+                  );
+                })}
                 {matchedSites.map((site) => {
                   const Icon = resolveLucideIcon(site.iconValue);
                   return (

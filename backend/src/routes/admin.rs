@@ -1,6 +1,6 @@
 use axum::{
     Json, Router,
-    extract::{Multipart, Path, Query, State},
+    extract::{DefaultBodyLimit, Multipart, Path, Query, State},
     routing::{delete, get, post, put},
 };
 use sa_token_plugin_axum::{LoginIdExtractor, SaTokenExtractor, StpUtil, TokenValue};
@@ -55,6 +55,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/admin/health-check/run", post(trigger_health_check))
         .route("/api/admin/sessions", get(list_sessions))
         .route("/api/admin/sessions/{token}", delete(kick_session))
+        .layer(DefaultBodyLimit::max(10 * 1024 * 1024))
 }
 
 fn parse_operator_id(login_id: &str) -> Option<i64> {

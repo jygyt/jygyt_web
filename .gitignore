@@ -28,5 +28,7 @@ data/uploads/icons/*
 !data/uploads/icons/.gitkeep
 data/uploads/wallpapers/*
 !data/uploads/wallpapers/.gitkeep
+data/uploads/releases/*
+!data/uploads/releases/.gitkeep
 data/*.db
 data/*.db-*

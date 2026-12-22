@@ -17,6 +17,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY --from=builder /app/target/release/nav-backend /usr/local/bin/nav-backend
-RUN mkdir -p /data/uploads/icons /data/uploads/wallpapers
+RUN mkdir -p /data/uploads/icons /data/uploads/wallpapers /data/uploads/releases
 EXPOSE 3000
 CMD ["nav-backend"]

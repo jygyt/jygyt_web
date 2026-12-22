@@ -9,7 +9,6 @@ mod state;
 
 use std::time::Duration;
 
-use axum::extract::DefaultBodyLimit;
 use sa_token_plugin_axum::SaTokenLayer;
 use sqlx::postgres::PgPoolOptions;
 use tower_http::{
@@ -43,6 +42,9 @@ async fn main() {
     tokio::fs::create_dir_all(config.upload_dir.join("wallpapers"))
         .await
         .expect("failed to create wallpapers upload dir");
+    tokio::fs::create_dir_all(config.upload_dir.join("releases"))
+        .await
+        .expect("failed to create releases upload dir");
 
     let pool = PgPoolOptions::new()
         .max_connections(10)
@@ -69,7 +71,6 @@ async fn main() {
 
     let app = routes::api_router()
         .layer(SaTokenLayer::with_path_auth(sa_token_state, path_auth))
-        .layer(DefaultBodyLimit::max(10 * 1024 * 1024))
         .layer(CompressionLayer::new())
         .layer(TraceLayer::new_for_http())
         .layer(
