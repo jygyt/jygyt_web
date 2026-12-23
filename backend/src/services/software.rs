@@ -14,7 +14,26 @@ const ALLOWED_EXTENSIONS: &[&str] = &[
     "deb", "rpm", "apk", "ipa", "jar", "bin", "pdf", "txt",
 ];
 
+struct PendingFile(Option<std::path::PathBuf>);
+
+impl Drop for PendingFile {
+    fn drop(&mut self) {
+        if let Some(path) = self.0.take() {
+            if let Err(e) = std::fs::remove_file(&path) {
+                tracing::warn!(?path, "清理未发布的安装包失败: {e}");
+            }
+        }
+    }
+}
+
+impl SavedReleaseFile {
+    pub fn keep(&mut self) {
+        self.pending.0 = None;
+    }
+}
+
 pub struct SavedReleaseFile {
+    pending: PendingFile,
     pub file_path: String,
     pub display_name: String,
     pub file_size: i64,
@@ -104,10 +123,12 @@ pub async fn stream_save_release_field(
     let stored_name = format!("{}.{}", Uuid::new_v4(), ext);
     let dest_path = releases_dir.join(&stored_name);
 
-    let mut file = fs::File::create(&dest_path)
+    let pending;
+    let mut file = fs::File::create_new(&dest_path)
         .await
         .map_err(|e| AppError::Internal(format!("创建安装包文件失败: {e}")))?;
 
+    pending = PendingFile(Some(dest_path));
     let mut hasher = Sha256::new();
     let mut total: u64 = 0;
 
@@ -116,29 +137,21 @@ pub async fn stream_save_release_field(
             Ok(Some(chunk)) => {
                 total += chunk.len() as u64;
                 if total > MAX_RELEASE_UPLOAD_BYTES {
-                    drop(file);
-                    let _ = fs::remove_file(&dest_path).await;
                     return Err(AppError::BadRequest("安装包体积超过 512MB 上限".into()));
                 }
                 hasher.update(&chunk);
                 if let Err(e) = file.write_all(&chunk).await {
-                    drop(file);
-                    let _ = fs::remove_file(&dest_path).await;
                     return Err(AppError::Internal(format!("写入安装包失败: {e}")));
                 }
             }
             Ok(None) => break,
             Err(e) => {
-                drop(file);
-                let _ = fs::remove_file(&dest_path).await;
                 return Err(AppError::BadRequest(format!("读取上传流失败: {e}")));
             }
         }
     }
 
     if total == 0 {
-        drop(file);
-        let _ = fs::remove_file(&dest_path).await;
         return Err(AppError::BadRequest("上传的安装包不能为空文件".into()));
     }
 
@@ -150,6 +163,7 @@ pub async fn stream_save_release_field(
     let sha256 = digest.iter().map(|b| format!("{b:02x}")).collect::<String>();
 
     Ok(SavedReleaseFile {
+        pending,
         file_path: format!("/uploads/releases/{stored_name}"),
         display_name,
         file_size: total as i64,
@@ -185,6 +199,27 @@ pub fn encode_rfc5987_filename(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cleans_up_only_unpublished_files() {
+        let path = std::env::temp_dir().join(Uuid::new_v4().to_string());
+        std::fs::write(&path, b"partial").unwrap();
+        drop(PendingFile(Some(path.clone())));
+        assert!(!path.exists());
+
+        std::fs::write(&path, b"complete").unwrap();
+        let mut saved = SavedReleaseFile {
+            pending: PendingFile(Some(path.clone())),
+            file_path: String::new(),
+            display_name: String::new(),
+            file_size: 8,
+            sha256: String::new(),
+        };
+        saved.keep();
+        drop(saved);
+        assert_eq!(std::fs::read(&path).unwrap(), b"complete");
+        std::fs::remove_file(path).unwrap();
+    }
 
     #[test]
     fn validates_allowed_software_extensions() {

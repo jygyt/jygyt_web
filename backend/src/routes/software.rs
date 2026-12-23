@@ -4,7 +4,7 @@ use axum::{
     Json, Router,
     body::Body,
     extract::{DefaultBodyLimit, Multipart, Path, State},
-    http::{HeaderValue, StatusCode, header},
+    http::{Method, HeaderValue, StatusCode, header},
     response::{IntoResponse, Redirect, Response},
     routing::{get, post, put},
 };
@@ -28,7 +28,7 @@ pub fn routes() -> Router<AppState> {
             "/api/admin/software/{app_id}/releases/upload",
             post(upload_release),
         )
-        .layer(DefaultBodyLimit::max(MAX_RELEASE_UPLOAD_BYTES as usize));
+        .layer(DefaultBodyLimit::max(MAX_RELEASE_UPLOAD_BYTES as usize + 1024 * 1024));
 
     Router::new()
         .route("/api/public/software", get(list_public_software))
@@ -103,6 +103,7 @@ async fn list_public_software(
 }
 
 async fn download_release(
+    method: Method,
     State(state): State<AppState>,
     Path(release_id): Path<i64>,
 ) -> AppResult<Response> {
@@ -119,16 +120,31 @@ async fn download_release(
     .await?
     .ok_or_else(|| AppError::NotFound("安装包不存在或已下架".into()))?;
 
-    // 原子累加版本与软件总下载次数
-    let _ = sqlx::query("UPDATE software_releases SET download_count = download_count + 1 WHERE id = $1")
+    let response = download_response(&state, &release).await?;
+    if method == Method::GET {
+        let mut tx = lock_app(&state.pool, release.app_id).await?;
+        sqlx::query(
+            "UPDATE software_releases SET download_count = download_count + 1
+             WHERE id = $1 AND is_visible RETURNING id",
+        )
         .bind(release.id)
-        .execute(&state.pool)
-        .await;
-    let _ = sqlx::query("UPDATE software_apps SET total_downloads = total_downloads + 1 WHERE id = $1")
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| AppError::NotFound("安装包不存在或已下架".into()))?;
+        sqlx::query(
+            "UPDATE software_apps SET total_downloads = total_downloads + 1
+             WHERE id = $1 AND is_visible RETURNING id",
+        )
         .bind(release.app_id)
-        .execute(&state.pool)
-        .await;
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| AppError::NotFound("软件不存在或已下架".into()))?;
+        tx.commit().await?;
+    }
+    Ok(response)
+}
 
+async fn download_response(state: &AppState, release: &SoftwareRelease) -> AppResult<Response> {
     if release.source_type == "external" {
         return Ok(Redirect::temporary(&release.file_path).into_response());
     }
@@ -139,7 +155,7 @@ async fn download_release(
         .ok_or_else(|| AppError::NotFound("安装包文件丢失".into()))?;
 
     let disk_path = state.config.upload_dir.join("releases").join(stored_name);
-    if !tokio::fs::try_exists(&disk_path).await.unwrap_or(false) {
+    if !tokio::fs::metadata(&disk_path).await.is_ok_and(|m| m.is_file()) {
         return Err(AppError::NotFound("安装包文件在磁盘上不存在".into()));
     }
 
@@ -354,6 +370,44 @@ async fn delete_software_app(
     Ok(ApiResponse::ok(true))
 }
 
+fn validate_version(raw: &str) -> AppResult<&str> {
+    let version = raw.trim();
+    if version.is_empty() || version.chars().count() > 64 {
+        return Err(AppError::BadRequest("版本号长度应为 1 至 64 个字符".into()));
+    }
+    Ok(version)
+}
+
+async fn lock_app(pool: &sqlx::PgPool, app_id: i64) -> AppResult<sqlx::Transaction<'_, sqlx::Postgres>> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("SELECT id FROM software_apps WHERE id = $1 FOR UPDATE")
+        .bind(app_id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| AppError::NotFound("目标软件不存在".into()))?;
+    Ok(tx)
+}
+
+// Callers hold the parent row lock so concurrent publications serialize per app.
+async fn commit_release(
+    mut tx: sqlx::Transaction<'_, sqlx::Postgres>,
+    release: &SoftwareRelease,
+) -> AppResult<()> {
+    if release.is_latest {
+        sqlx::query(
+            "UPDATE software_releases SET is_latest = FALSE
+             WHERE app_id = $1 AND platform = $2 AND id <> $3 AND is_latest",
+        )
+        .bind(release.app_id)
+        .bind(&release.platform)
+        .bind(release.id)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
 async fn upload_release(
     State(state): State<AppState>,
     Path(app_id): Path<i64>,
@@ -404,31 +458,20 @@ async fn upload_release(
                 is_latest = matches!(v.as_str(), "1" | "true" | "yes");
             }
             "file" => {
+                if saved_file.is_some() {
+                    return Err(AppError::BadRequest("每次只能上传一个安装包".into()));
+                }
                 saved_file = Some(stream_save_release_field(&state.config.upload_dir, field).await?);
             }
             _ => {}
         }
     }
 
-    let saved = saved_file.ok_or_else(|| AppError::BadRequest("请选择要上传的安装包文件".into()))?;
-    if version.is_empty() {
-        remove_release_file_if_local(&state.config.upload_dir, "local", &saved.file_path).await;
-        return Err(AppError::BadRequest("请输入版本号（例如 v1.0.0）".into()));
-    }
-    if let Err(e) = validate_platform(&platform) {
-        remove_release_file_if_local(&state.config.upload_dir, "local", &saved.file_path).await;
-        return Err(e);
-    }
+    let mut saved = saved_file.ok_or_else(|| AppError::BadRequest("请选择要上传的安装包文件".into()))?;
+    let version = validate_version(&version)?;
+    validate_platform(&platform)?;
 
-    if is_latest {
-        let _ = sqlx::query(
-            "UPDATE software_releases SET is_latest = FALSE WHERE app_id = $1 AND platform = $2",
-        )
-        .bind(app_id)
-        .bind(&platform)
-        .execute(&state.pool)
-        .await;
-    }
+    let mut tx = lock_app(&state.pool, app_id).await?;
 
     let release: SoftwareRelease = sqlx::query_as(
         r#"
@@ -440,7 +483,7 @@ async fn upload_release(
         "#,
     )
     .bind(app_id)
-    .bind(&version)
+    .bind(version)
     .bind(&platform)
     .bind(&arch)
     .bind(&saved.file_path)
@@ -449,9 +492,11 @@ async fn upload_release(
     .bind(&saved.sha256)
     .bind(&changelog)
     .bind(is_latest)
-    .fetch_one(&state.pool)
+    .fetch_one(&mut *tx)
     .await?;
+    commit_release(tx, &release).await?;
 
+    saved.keep();
     Ok(ApiResponse::ok(release))
 }
 
@@ -468,10 +513,7 @@ async fn create_external_release(
         return Err(AppError::NotFound("目标软件不存在".into()));
     }
 
-    let version = req.version.trim();
-    if version.is_empty() {
-        return Err(AppError::BadRequest("请输入版本号".into()));
-    }
+    let version = validate_version(&req.version)?;
     let parsed_url = Url::parse(req.external_url.trim())
         .map_err(|_| AppError::BadRequest("外部下载链接格式不正确".into()))?;
     if !matches!(parsed_url.scheme(), "http" | "https") {
@@ -495,15 +537,7 @@ async fn create_external_release(
             .unwrap_or(fallback_name),
     );
 
-    if is_latest {
-        let _ = sqlx::query(
-            "UPDATE software_releases SET is_latest = FALSE WHERE app_id = $1 AND platform = $2",
-        )
-        .bind(app_id)
-        .bind(&platform)
-        .execute(&state.pool)
-        .await;
-    }
+    let mut tx = lock_app(&state.pool, app_id).await?;
 
     let release: SoftwareRelease = sqlx::query_as(
         r#"
@@ -525,8 +559,9 @@ async fn create_external_release(
     .bind(req.changelog.unwrap_or_default().trim())
     .bind(is_latest)
     .bind(req.is_visible.unwrap_or(true))
-    .fetch_one(&state.pool)
+    .fetch_one(&mut *tx)
     .await?;
+    commit_release(tx, &release).await?;
 
     Ok(ApiResponse::ok(release))
 }
@@ -540,6 +575,13 @@ async fn update_release(
         validate_platform(p)?;
     }
 
+    let version = req.version.as_deref().map(validate_version).transpose()?;
+    let app_id = sqlx::query_scalar("SELECT app_id FROM software_releases WHERE id = $1")
+        .bind(release_id)
+        .fetch_optional(&state.pool)
+        .await?
+        .ok_or_else(|| AppError::NotFound("版本记录不存在".into()))?;
+    let mut tx = lock_app(&state.pool, app_id).await?;
     let release: SoftwareRelease = sqlx::query_as(
         r#"
         UPDATE software_releases
@@ -553,17 +595,18 @@ async fn update_release(
         RETURNING *
         "#,
     )
-    .bind(req.version.map(|s| s.trim().to_string()))
+    .bind(version)
     .bind(req.platform)
     .bind(req.arch)
     .bind(req.changelog.map(|s| s.trim().to_string()))
     .bind(req.is_latest)
     .bind(req.is_visible)
     .bind(release_id)
-    .fetch_optional(&state.pool)
+    .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(|| AppError::NotFound("版本记录不存在".into()))?;
 
+    commit_release(tx, &release).await?;
     Ok(ApiResponse::ok(release))
 }
 
@@ -590,4 +633,17 @@ async fn delete_release(
     .await;
 
     Ok(ApiResponse::ok(true))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_version;
+
+    #[test]
+    fn version_matches_database_character_limit() {
+        assert_eq!(validate_version(" v1 ").unwrap(), "v1");
+        assert!(validate_version("  ").is_err());
+        assert!(validate_version(&"测".repeat(64)).is_ok());
+        assert!(validate_version(&"测".repeat(65)).is_err());
+    }
 }
