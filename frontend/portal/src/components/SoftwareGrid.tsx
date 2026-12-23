@@ -1,17 +1,16 @@
 import { Download, Layers, Package } from 'lucide-react';
 import type { SoftwareApp } from '@/types/portal';
 import { pickFallbackColor, resolveLucideIcon } from '@/utils/iconFallback';
-import { formatFileSize, pickRecommendedRelease, PLATFORM_LABELS } from './SoftwareDetailModal';
+import { formatFileSize, pickRecommendedRelease, PLATFORM_LABELS } from './SoftwareDetailPage';
 
 interface SoftwareGridProps {
   loading: boolean;
   error: string | null;
   onRetry: () => void;
   software: SoftwareApp[];
-  onSelectApp: (app: SoftwareApp) => void;
 }
 
-export function SoftwareGrid({ loading, error, onRetry, software, onSelectApp }: SoftwareGridProps) {
+export function SoftwareGrid({ loading, error, onRetry, software }: SoftwareGridProps) {
   if (loading) {
     return (
       <div className="mx-auto grid w-full max-w-5xl gap-4 md:grid-cols-2">
@@ -79,7 +78,9 @@ export function SoftwareGrid({ loading, error, onRetry, software, onSelectApp }:
 
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
-                  <h3 className="truncate text-base font-semibold text-white">{app.name}</h3>
+                  <h3 className="truncate text-base font-semibold text-white">
+                    <a href={`/software/${encodeURIComponent(app.slug)}`} className="hover:underline">{app.name}</a>
+                  </h3>
                   {recommended && (
                     <span className="rounded-full bg-emerald-500/20 px-2 py-0.5 font-mono text-[10px] font-medium text-emerald-200 ring-1 ring-emerald-400/30">
                       {recommended.version} · {PLATFORM_LABELS[recommended.platform]} · {recommended.arch}
@@ -120,14 +121,13 @@ export function SoftwareGrid({ loading, error, onRetry, software, onSelectApp }:
               </span>
 
               <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => onSelectApp(app)}
+                <a
+                  href={`/software/${encodeURIComponent(app.slug)}`}
                   className="inline-flex items-center gap-1 rounded-lg bg-white/10 px-3 py-1.5 text-xs font-medium text-zinc-100 transition-colors hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
                 >
                   <Layers className="size-3.5" />
                   {!recommended && app.releases.length > 0 ? '选择版本' : '查看详情'} ({app.releases.length})
-                </button>
+                </a>
 
                 {recommended && (
                   <a

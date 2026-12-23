@@ -3,6 +3,7 @@ import type { NavSite } from '@/types/portal';
 import { SiteCard } from './SiteCard';
 
 interface SiteGridProps {
+  showFeatured?: boolean;
   loading: boolean;
   error: string | null;
   sites: NavSite[];
@@ -15,6 +16,7 @@ interface SiteGridProps {
 }
 
 export function SiteGrid({
+  showFeatured,
   loading,
   error,
   sites,
@@ -66,15 +68,29 @@ export function SiteGrid({
           <Compass className="size-6" />
         </span>
         <h3 className="text-sm font-semibold text-white">当前分类还没有作品</h3>
-        <p className="mt-1 text-xs text-zinc-300">
-          前往后台管理端即可添加新的个人作品与精选资源。
-        </p>
-        <a
-          href="/admin/"
-          className="mt-4 inline-flex items-center rounded-lg bg-emerald-500 px-3.5 py-2 text-xs font-medium text-zinc-950 transition-colors hover:bg-emerald-400"
-        >
-          打开后台管理
-        </a>
+        <p className="mt-1 text-xs text-zinc-300">试试其他分类，或在上方搜索。</p>
+      </div>
+    );
+  }
+
+  if (showFeatured && sites.some((site) => site.isFeatured)) {
+    const featured = sites.filter((site) => site.isFeatured);
+    const others = sites.filter((site) => !site.isFeatured);
+    const gridProps = { loading, error, columns, iconSize, iconRadius, networkMode, onOpenSite, onRetry };
+    return (
+      <div className="mx-auto max-w-5xl space-y-9">
+        <section>
+          <h2 className="mb-5 flex items-center gap-2 text-sm font-semibold text-white">
+            <span className="h-4 w-1 rounded-full bg-emerald-300" />精选作品
+          </h2>
+          <SiteGrid {...gridProps} sites={featured} />
+        </section>
+        {others.length > 0 && (
+          <section className="border-t border-white/15 pt-6">
+            <h2 className="mb-5 text-sm font-semibold text-zinc-200">更多资源</h2>
+            <SiteGrid {...gridProps} sites={others} />
+          </section>
+        )}
       </div>
     );
   }

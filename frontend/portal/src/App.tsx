@@ -6,20 +6,20 @@ import { IframePreviewModal } from '@/components/IframePreviewModal';
 import { SearchBar } from '@/components/SearchBar';
 import { SideNav } from '@/components/SideNav';
 import { SiteGrid } from '@/components/SiteGrid';
-import { SoftwareDetailModal } from '@/components/SoftwareDetailModal';
+import { SoftwareDetailPage } from '@/components/SoftwareDetailPage';
 import { SoftwareGrid } from '@/components/SoftwareGrid';
 import { TopBarActions } from '@/components/TopBarActions';
 import { WallpaperLayer } from '@/components/WallpaperLayer';
 import { useLocalPrefStore } from '@/stores/useLocalPrefStore';
 import { usePortalStore } from '@/stores/usePortalStore';
-import type { NavSite, SoftwareApp } from '@/types/portal';
+import type { NavSite } from '@/types/portal';
 
 export function App() {
   const { loading, error, settings, groups, sites, software, activeGroupId, load, setActiveGroupId } =
     usePortalStore();
 
   const {
-    minimalMode,
+    minimalMode: preferredMinimal,
     setMinimalMode,
     toggleMinimalMode,
     networkMode,
@@ -32,11 +32,26 @@ export function App() {
 
   const [prefsOpen, setPrefsOpen] = useState(false);
   const [iframeSite, setIframeSite] = useState<{ title: string; url: string } | null>(null);
-  const [selectedSoftware, setSelectedSoftware] = useState<SoftwareApp | null>(null);
+  const slug = location.pathname.match(/^\/software\/([^/]+)\/?$/)?.[1];
+  const selected = software.find((app) => app.slug === slug);
+
+  const minimalMode = preferredMinimal && activeGroupId !== 'software';
 
   useEffect(() => {
+    const syncView = () => setActiveGroupId(
+      /^\/software\/?$/.test(location.pathname) ? 'software' : 'all',
+    );
+    syncView();
+    window.addEventListener('popstate', syncView);
     void load();
-  }, [load]);
+    return () => window.removeEventListener('popstate', syncView);
+  }, [load, setActiveGroupId]);
+
+  const selectView = (view: typeof activeGroupId) => {
+    const path = view === 'software' ? '/software' : '/';
+    if (location.pathname !== path) history.pushState(null, '', path);
+    setActiveGroupId(view);
+  };
 
   const visibleSites = useMemo(() => {
     if (activeGroupId === 'all' || activeGroupId === 'software') return sites;
@@ -63,20 +78,40 @@ export function App() {
     window.open(targetUrl, '_blank', 'noopener,noreferrer');
   };
 
+  const wallpaper = (
+    <WallpaperLayer
+      wallpaperUrl={wallpaperOverride ?? theme?.wallpaperUrl ?? 'preset:dune'}
+      blur={blurOverride ?? theme?.blur ?? 0}
+      maskOpacity={maskOpacityOverride ?? theme?.maskOpacity ?? 0.34}
+    />
+  );
+
+  if (slug) {
+    return (
+      <div className="relative flex min-h-screen flex-col">
+        {wallpaper}
+        {selected ? (
+          <SoftwareDetailPage app={selected} />
+        ) : (
+          <main className="m-auto space-y-5 p-8 text-center text-white" role="status">
+            <h1>{loading ? '正在加载软件…' : error ? '软件加载失败' : '软件不存在或已下架'}</h1>
+            {error && <button className="block w-full" onClick={() => void load()}>重新加载</button>}
+            <a className="inline-block text-emerald-300" href="/software">查看全部软件</a>
+          </main>
+        )}
+        <Toaster position="bottom-right" theme="dark" richColors />
+      </div>
+    );
+  }
+
   return (
     <div className="relative flex min-h-screen flex-col">
-      <WallpaperLayer
-        wallpaperUrl={wallpaperOverride ?? theme?.wallpaperUrl ?? 'preset:dune'}
-        blur={blurOverride ?? theme?.blur ?? 0}
-        maskOpacity={maskOpacityOverride ?? theme?.maskOpacity ?? 0.34}
-      />
-
+      {wallpaper}
       <TopBarActions
         softwareActive={activeGroupId === 'software' && !minimalMode}
         softwareCount={software.length}
         onToggleSoftware={() => {
-          if (minimalMode) setMinimalMode(false);
-          setActiveGroupId(activeGroupId === 'software' ? 'all' : 'software');
+          selectView(activeGroupId === 'software' ? 'all' : 'software');
         }}
         onOpenPrefs={() => setPrefsOpen(true)}
       />
@@ -87,7 +122,7 @@ export function App() {
           softwareCount={software.length}
           activeGroupId={activeGroupId}
           autoHide={theme?.sidebarAutoHide ?? true}
-          onSelect={setActiveGroupId}
+          onSelect={selectView}
         />
       )}
 
@@ -102,7 +137,14 @@ export function App() {
           showSeconds={showSecondsOverride ?? clockCfg?.showSeconds ?? true}
           showLunar={showLunarOverride ?? clockCfg?.showLunar ?? true}
           minimalMode={minimalMode}
-          onToggleMinimal={toggleMinimalMode}
+          onToggleMinimal={() => {
+            if (activeGroupId === 'software') {
+              selectView('all');
+              setMinimalMode(true);
+            } else {
+              toggleMinimalMode();
+            }
+          }}
         />
 
         <div className="mt-6 w-full">
@@ -114,7 +156,7 @@ export function App() {
             enableLocalFilter={searchCfg?.enableLocalFilter ?? true}
             openInNewTab={searchCfg?.openInNewTab ?? true}
             onOpenSite={handleOpenSite}
-            onSelectSoftware={setSelectedSoftware}
+            onSelectSoftware={(app) => location.assign(`/software/${encodeURIComponent(app.slug)}`)}
           />
         </div>
 
@@ -126,12 +168,12 @@ export function App() {
                 onRetry={() => void load()}
                 loading={loading}
                 software={software}
-                onSelectApp={setSelectedSoftware}
               />
             ) : (
               <SiteGrid
                 loading={loading}
                 error={error}
+                showFeatured={activeGroupId === 'all'}
                 sites={visibleSites}
                 columns={theme?.columns ?? 6}
                 iconSize={theme?.iconSize ?? 58}
@@ -172,8 +214,6 @@ export function App() {
           onClose={() => setIframeSite(null)}
         />
       )}
-
-      <SoftwareDetailModal app={selectedSoftware} onClose={() => setSelectedSoftware(null)} />
 
       <Toaster position="bottom-right" theme="dark" richColors />
     </div>

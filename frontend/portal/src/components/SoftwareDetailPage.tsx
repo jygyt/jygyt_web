@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { Check, Code2, Copy, Download, ExternalLink, Package, X } from 'lucide-react';
+import { Check, Code2, Copy, Download, ExternalLink, Package, ArrowLeft, Share2 } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import type { SoftwareApp, SoftwareRelease } from '@/types/portal';
@@ -42,24 +42,21 @@ export function pickRecommendedRelease(app: SoftwareApp): SoftwareRelease | null
   return candidates.find((r) => r.isLatest) ?? candidates[0] ?? null;
 }
 
-interface SoftwareDetailModalProps {
-  app: SoftwareApp | null;
-  onClose: () => void;
-}
-
-export function SoftwareDetailModal({ app, onClose }: SoftwareDetailModalProps) {
+export function SoftwareDetailPage({ app }: { app: SoftwareApp }) {
   const [copiedId, setCopiedId] = useState<number | null>(null);
 
   useEffect(() => {
-    if (!app) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [app, onClose]);
+    document.title = app.name + ' · 软件下载';
+  }, [app.name]);
 
-  if (!app) return null;
+  const share = async () => {
+    try {
+      await navigator.clipboard.writeText(location.href);
+      toast.success('已复制软件详情链接');
+    } catch {
+      window.prompt('复制软件详情链接', location.href);
+    }
+  };
 
   const Icon = resolveLucideIcon(app.iconValue);
   const bg = app.iconBg || pickFallbackColor(app.name);
@@ -76,14 +73,16 @@ export function SoftwareDetailModal({ app, onClose }: SoftwareDetailModalProps) 
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div className="absolute inset-0 bg-black/65 backdrop-blur-xs" onClick={onClose} />
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label={`${app.name} 下载详情`}
-        className="portal-glass-panel relative z-10 flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl text-zinc-100 shadow-2xl"
-      >
+    <main className="mx-auto w-full max-w-3xl px-4 py-8 text-zinc-100 sm:py-14">
+      <nav className="mb-5 flex items-center justify-between text-sm">
+        <a href="/software" className="inline-flex items-center gap-2 hover:text-emerald-300">
+          <ArrowLeft className="size-4" />全部软件
+        </a>
+        <button type="button" onClick={share} className="inline-flex items-center gap-2 hover:text-emerald-300">
+          <Share2 className="size-4" />分享链接
+        </button>
+      </nav>
+      <article className="portal-glass-panel overflow-hidden rounded-2xl shadow-2xl">
         <div className="flex items-start justify-between gap-4 border-b border-white/10 p-6">
           <div className="flex min-w-0 items-start gap-3.5">
             <span
@@ -104,7 +103,7 @@ export function SoftwareDetailModal({ app, onClose }: SoftwareDetailModalProps) 
             </span>
 
             <div className="min-w-0">
-              <h2 className="truncate text-lg font-semibold text-white">{app.name}</h2>
+              <h1 className="break-words text-2xl font-semibold text-white">{app.name}</h1>
               {app.summary && <p className="mt-0.5 text-xs text-zinc-300">{app.summary}</p>}
               <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-zinc-400">
                 <span className="tabular-nums">累计下载 {app.totalDownloads} 次</span>
@@ -134,17 +133,9 @@ export function SoftwareDetailModal({ app, onClose }: SoftwareDetailModalProps) 
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="关闭软件详情弹窗"
-            className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-zinc-400 hover:bg-white/10 hover:text-white"
-          >
-            <X className="size-4" />
-          </button>
         </div>
 
-        <div className="flex-1 space-y-5 overflow-y-auto p-6">
+        <div className="space-y-5 p-6">
           {app.description && (
             <p className="whitespace-pre-line text-sm leading-relaxed text-zinc-200">
               {app.description}
@@ -234,7 +225,7 @@ export function SoftwareDetailModal({ app, onClose }: SoftwareDetailModalProps) 
             )}
           </div>
         </div>
-      </div>
-    </div>
+      </article>
+    </main>
   );
 }
