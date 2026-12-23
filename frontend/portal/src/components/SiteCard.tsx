@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { Code2, ExternalLink } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Code2, ExternalLink, Flag } from 'lucide-react';
 import type { NavSite } from '@/types/portal';
 import { pickFallbackColor, resolveLucideIcon } from '@/utils/iconFallback';
 
@@ -9,10 +9,23 @@ interface SiteCardProps {
   iconRadius: number;
   networkMode: 'public' | 'intranet';
   onOpen: (site: NavSite) => void;
+  onReportBroken?: (site: NavSite) => void;
 }
 
-export function SiteCard({ site, iconSize, iconRadius, networkMode, onOpen }: SiteCardProps) {
+export function SiteCard({
+  site,
+  iconSize,
+  iconRadius,
+  networkMode,
+  onOpen,
+  onReportBroken,
+}: SiteCardProps) {
   const [imgErr, setImgErr] = useState(false);
+
+  useEffect(() => {
+    setImgErr(false);
+  }, [site.iconValue]);
+
   const LucideIcon = resolveLucideIcon(site.iconValue);
   const bg = site.iconBg || pickFallbackColor(site.title);
 
@@ -103,7 +116,7 @@ export function SiteCard({ site, iconSize, iconRadius, networkMode, onOpen }: Si
           </div>
         </div>
 
-        {(site.tags.length > 0 || site.repoUrl) && (
+        {(site.tags.length > 0 || site.repoUrl || onReportBroken) && (
           <div className="mt-2.5 flex items-center justify-between gap-2">
             <div className="flex flex-wrap gap-1">
               {site.tags.slice(0, 3).map((tag) => (
@@ -115,20 +128,36 @@ export function SiteCard({ site, iconSize, iconRadius, networkMode, onOpen }: Si
                 </span>
               ))}
             </div>
-            {site.repoUrl && (
-              <a
-                href={site.repoUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                onClick={(e) => e.stopPropagation()}
-                aria-label={`查看 ${site.title} 源码仓库`}
-                title="查看源码仓库"
-                className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-zinc-300 transition-colors hover:bg-white/15 hover:text-white"
-              >
-                <Code2 className="size-3" />
-                <span>源码</span>
-              </a>
-            )}
+            <div className="flex shrink-0 items-center gap-1">
+              {site.repoUrl && (
+                <a
+                  href={site.repoUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={(e) => e.stopPropagation()}
+                  aria-label={`查看 ${site.title} 源码仓库`}
+                  title="查看源码仓库"
+                  className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-zinc-300 transition-colors hover:bg-white/15 hover:text-white"
+                >
+                  <Code2 className="size-3" />
+                  <span>源码</span>
+                </a>
+              )}
+              {onReportBroken && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onReportBroken(site);
+                  }}
+                  aria-label={`反馈「${site.title}」链接失效`}
+                  title="反馈链接失效"
+                  className="inline-flex items-center rounded-md p-1 text-zinc-400 opacity-0 transition-opacity hover:bg-white/15 hover:text-amber-300 focus-visible:opacity-100 group-hover:opacity-100"
+                >
+                  <Flag className="size-3" />
+                </button>
+              )}
+            </div>
           </div>
         )}
       </article>
@@ -137,19 +166,32 @@ export function SiteCard({ site, iconSize, iconRadius, networkMode, onOpen }: Si
 
   // 默认 1x1 极简无边框圆角图标（复刻明航站桌面美学）
   return (
-    <button
-      type="button"
-      onClick={() => onOpen(site)}
-      title={site.description ? `${site.title} — ${site.description}` : site.title}
-      className="group flex flex-col items-center gap-2 rounded-2xl p-2 text-center transition-transform duration-180 hover:-translate-y-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
-    >
-      {iconBox(iconSize)}
-      <span className="portal-text-shadow flex max-w-full items-center gap-1 text-xs font-medium text-zinc-100">
-        <span className="truncate">{site.title}</span>
-        {usingIntranet && (
-          <span className="shrink-0 rounded bg-sky-500/30 px-1 text-[9px] text-sky-100">内</span>
-        )}
-      </span>
-    </button>
+    <div className="group relative flex flex-col items-center">
+      <button
+        type="button"
+        onClick={() => onOpen(site)}
+        title={site.description ? `${site.title} — ${site.description}` : site.title}
+        className="flex w-full flex-col items-center gap-2 rounded-2xl p-2 text-center transition-transform duration-180 hover:-translate-y-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
+      >
+        {iconBox(iconSize)}
+        <span className="portal-text-shadow flex max-w-full items-center gap-1 text-xs font-medium text-zinc-100">
+          <span className="truncate">{site.title}</span>
+          {usingIntranet && (
+            <span className="shrink-0 rounded bg-sky-500/30 px-1 text-[9px] text-sky-100">内</span>
+          )}
+        </span>
+      </button>
+      {onReportBroken && (
+        <button
+          type="button"
+          onClick={() => onReportBroken(site)}
+          aria-label={`反馈「${site.title}」链接失效`}
+          title="反馈链接失效"
+          className="absolute right-1 top-1 inline-flex size-5 items-center justify-center rounded-full bg-zinc-950/70 text-zinc-300 opacity-0 transition-opacity hover:bg-zinc-900 hover:text-amber-300 focus-visible:opacity-100 group-hover:opacity-100"
+        >
+          <Flag className="size-2.5" />
+        </button>
+      )}
+    </div>
   );
 }

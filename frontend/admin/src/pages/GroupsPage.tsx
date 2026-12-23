@@ -19,21 +19,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/compone
 import { Input } from '@/components/ui/input';
 import { EmptyState, Skeleton, ToneBadge } from '@/components/ui/primitives';
 import { adminApi, type AdminGroupItem } from '@/lib/api';
-
-const GROUP_ICONS = [
-  'Sparkles',
-  'Wrench',
-  'BookOpen',
-  'Compass',
-  'Code2',
-  'Server',
-  'Database',
-  'Layers',
-  'Rocket',
-  'Terminal',
-  'Folder',
-  'Globe',
-];
+import { LUCIDE_ICON_NAMES, resolveLucideIcon } from '@/lib/icons';
 
 function SortableGroupRow({
   item,
@@ -45,6 +31,7 @@ function SortableGroupRow({
   onDelete: (g: AdminGroupItem) => void;
 }) {
   const { attributes, listeners, setNodeRef, transform, transition } = useSortable({ id: item.id });
+  const GroupIcon = resolveLucideIcon(item.icon);
 
   return (
     <li
@@ -63,6 +50,10 @@ function SortableGroupRow({
       >
         <GripVertical className="size-4" />
       </button>
+
+      <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-muted text-foreground">
+        <GroupIcon className="size-4" />
+      </span>
 
       <div className="min-w-0 flex-1">
         <p className="truncate text-sm font-medium">{item.name}</p>
@@ -284,21 +275,26 @@ export function GroupsPage() {
 
             <div className="space-y-1.5">
               <label className="text-xs font-medium text-muted-foreground">图标（Lucide）</label>
-              <div className="grid grid-cols-4 gap-1.5">
-                {GROUP_ICONS.map((ic) => (
-                  <button
-                    key={ic}
-                    type="button"
-                    onClick={() => setIcon(ic)}
-                    className={`rounded-md border px-2 py-1.5 text-xs transition-colors ${
-                      icon === ic
-                        ? 'border-primary bg-primary/10 font-medium text-primary'
-                        : 'border-border text-muted-foreground hover:bg-muted'
-                    }`}
-                  >
-                    {ic}
-                  </button>
-                ))}
+              <div className="grid grid-cols-4 gap-1.5 sm:grid-cols-6">
+                {LUCIDE_ICON_NAMES.map((ic) => {
+                  const Ic = resolveLucideIcon(ic);
+                  return (
+                    <button
+                      key={ic}
+                      type="button"
+                      onClick={() => setIcon(ic)}
+                      title={ic}
+                      className={`flex flex-col items-center gap-1 rounded-md border px-2 py-2 text-[10px] transition-colors ${
+                        icon === ic
+                          ? 'border-primary bg-primary/10 font-medium text-primary'
+                          : 'border-border text-muted-foreground hover:bg-muted hover:text-foreground'
+                      }`}
+                    >
+                      <Ic className="size-4" />
+                      <span className="w-full truncate text-center">{ic}</span>
+                    </button>
+                  );
+                })}
               </div>
             </div>
 

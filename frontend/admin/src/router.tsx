@@ -1,5 +1,6 @@
 import {
   Outlet,
+  lazyRouteComponent,
   createRootRoute,
   createRoute,
   createRouter,
@@ -7,14 +8,15 @@ import {
 } from '@tanstack/react-router';
 import { AdminShell } from '@/components/layout/AdminShell';
 import { adminApi, type UserProfile } from '@/lib/api';
-import { DashboardPage } from '@/pages/DashboardPage';
-import { GroupsPage } from '@/pages/GroupsPage';
-import { LoginPage } from '@/pages/LoginPage';
-import { MediaPage } from '@/pages/MediaPage';
-import { SettingsPage } from '@/pages/SettingsPage';
-import { SitesPage } from '@/pages/SitesPage';
-import { SnapshotsPage } from '@/pages/SnapshotsPage';
-import { SoftwarePage } from '@/pages/SoftwarePage';
+
+const DashboardPage = lazyRouteComponent(() => import('@/pages/DashboardPage'), 'DashboardPage');
+const GroupsPage = lazyRouteComponent(() => import('@/pages/GroupsPage'), 'GroupsPage');
+const LoginPage = lazyRouteComponent(() => import('@/pages/LoginPage'), 'LoginPage');
+const MediaPage = lazyRouteComponent(() => import('@/pages/MediaPage'), 'MediaPage');
+const SettingsPage = lazyRouteComponent(() => import('@/pages/SettingsPage'), 'SettingsPage');
+const SitesPage = lazyRouteComponent(() => import('@/pages/SitesPage'), 'SitesPage');
+const SnapshotsPage = lazyRouteComponent(() => import('@/pages/SnapshotsPage'), 'SnapshotsPage');
+const SoftwarePage = lazyRouteComponent(() => import('@/pages/SoftwarePage'), 'SoftwarePage');
 
 const rootRoute = createRootRoute({
   component: () => <Outlet />,
@@ -35,10 +37,14 @@ const loginRoute = createRoute({
 const authLayoutRoute = createRoute({
   getParentRoute: () => rootRoute,
   id: '_authenticated',
-  beforeLoad: async (): Promise<{ user: UserProfile }> => {
+  beforeLoad: async ({ location }): Promise<{ user: UserProfile }> => {
     const user = await adminApi.me();
     if (!user) {
-      throw redirect({ to: '/login' });
+      const target = location.href;
+      throw redirect({
+        to: '/login',
+        search: target && target !== '/' && target !== '/admin/' ? { redirect: target } : undefined,
+      });
     }
     return { user };
   },

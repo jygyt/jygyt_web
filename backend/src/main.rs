@@ -9,11 +9,12 @@ mod state;
 
 use std::time::Duration;
 
+use axum::http::{HeaderValue, Method, header};
 use sa_token_plugin_axum::SaTokenLayer;
 use sqlx::postgres::PgPoolOptions;
 use tower_http::{
     compression::CompressionLayer,
-    cors::{Any, CorsLayer},
+    cors::CorsLayer,
     trace::TraceLayer,
 };
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
@@ -35,6 +36,11 @@ async fn main() {
         .init();
 
     let config = AppConfig::from_env();
+    if config.admin_password == "Admin@2026!" {
+        tracing::warn!(
+            "ADMIN_PASSWORD is still set to the default development password; please change it in production"
+        );
+    }
 
     tokio::fs::create_dir_all(config.upload_dir.join("icons"))
         .await
@@ -63,23 +69,38 @@ async fn main() {
 
     let app_state = AppState::new(pool, config.clone(), sa_token_state.clone());
 
-    if config.enable_health_check {
-        spawn_health_check_loop(app_state.clone());
-    }
+    // Always spawn loop; it dynamically checks `site_settings.health_check` (falling back to env).
+    spawn_health_check_loop(app_state.clone());
 
     let path_auth = build_path_auth_config();
 
-    let app = routes::api_router()
+    let mut app = routes::api_router()
         .layer(SaTokenLayer::with_path_auth(sa_token_state, path_auth))
         .layer(CompressionLayer::new())
-        .layer(TraceLayer::new_for_http())
-        .layer(
+        .layer(TraceLayer::new_for_http());
+
+    let origins: Vec<HeaderValue> = config
+        .cors_allowed_origins
+        .iter()
+        .filter_map(|o| HeaderValue::from_str(o).ok())
+        .collect();
+    if !origins.is_empty() {
+        app = app.layer(
             CorsLayer::new()
-                .allow_origin(Any)
-                .allow_methods(Any)
-                .allow_headers(Any),
-        )
-        .with_state(app_state);
+                .allow_origin(origins)
+                .allow_methods([
+                    Method::GET,
+                    Method::POST,
+                    Method::PUT,
+                    Method::DELETE,
+                    Method::OPTIONS,
+                ])
+                .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE])
+                .allow_credentials(true),
+        );
+    }
+
+    let app = app.with_state(app_state);
 
     let listener = tokio::net::TcpListener::bind(&config.bind_addr)
         .await

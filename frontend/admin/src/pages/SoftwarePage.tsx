@@ -19,6 +19,7 @@ import { EmptyState, Skeleton, ToneBadge } from '@/components/ui/primitives';
 import { SoftwareAppSheet } from '@/features/software/SoftwareAppSheet';
 import { SoftwareReleasesSheet } from '@/features/software/SoftwareReleasesSheet';
 import { adminApi, type SoftwareApp } from '@/lib/api';
+import { resolveLucideIcon } from '@/lib/icons';
 
 type FilterTab = 'all' | 'visible' | 'hidden';
 
@@ -199,6 +200,7 @@ export function SoftwarePage() {
             <tbody className="divide-y divide-border">
               {filtered.map((app) => {
                 const latest = app.releases.find((r) => r.isLatest) ?? app.releases[0];
+                const LucideIcon = resolveLucideIcon(app.iconValue);
                 return (
                   <tr
                     key={app.id}
@@ -217,6 +219,8 @@ export function SoftwarePage() {
                         >
                           {app.iconType === 'image' && app.iconValue ? (
                             <img src={app.iconValue} alt="" className="size-7 rounded object-contain" />
+                          ) : app.iconType === 'lucide' ? (
+                            <LucideIcon className="size-4" />
                           ) : (
                             (app.iconValue || app.name).slice(0, 2)
                           )}

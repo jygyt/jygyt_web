@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Check,
   Copy,
@@ -48,6 +48,7 @@ export function SoftwareReleasesSheet({
   const [platform, setPlatform] = useState<SoftwareRelease['platform']>('windows');
   const [arch, setArch] = useState('x64');
   const [changelog, setChangelog] = useState('');
+  const [editing, setEditing] = useState<SoftwareRelease | null>(null);
   const [isLatest, setIsLatest] = useState(true);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [externalUrl, setExternalUrl] = useState('');
@@ -55,6 +56,25 @@ export function SoftwareReleasesSheet({
   const [submitting, setSubmitting] = useState(false);
   const [progress, setProgress] = useState(0);
   const [copiedId, setCopiedId] = useState<number | null>(null);
+
+  // Reset form and inline edit state whenever switching software or reopening drawer
+  useEffect(() => {
+    setMode('local');
+    setVersion('v1.0.0');
+    setPlatform('windows');
+    setArch('x64');
+    setChangelog('');
+    setEditing(null);
+    setIsLatest(true);
+    setSelectedFile(null);
+    setExternalUrl('');
+    setExternalFileName('');
+    setProgress(0);
+    setCopiedId(null);
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
+  }, [open, app?.id]);
 
   if (!app) return null;
 
@@ -64,6 +84,9 @@ export function SoftwareReleasesSheet({
     setExternalFileName('');
     setChangelog('');
     setProgress(0);
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
   };
 
   const handlePublish = async (e: React.FormEvent) => {
@@ -129,15 +152,29 @@ export function SoftwareReleasesSheet({
   };
 
   const handleDelete = async (rel: SoftwareRelease) => {
-    if (!window.confirm(`确认删除版本 ${rel.version}（${rel.fileName}）吗？本地安装包文件会同步删除。`)) {
+    if (
+      !window.confirm(`确认删除版本 ${rel.version}（${rel.fileName}）吗？本地安装包文件会同步删除。`)
+    ) {
       return;
     }
     try {
       await adminApi.deleteRelease(rel.id);
+      if (editing?.id === rel.id) setEditing(null);
       toast.success('版本与安装包已删除');
       onChanged();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : '删除失败');
+    }
+  };
+
+  const handleCopySha = async (rel: SoftwareRelease) => {
+    try {
+      await navigator.clipboard.writeText(rel.sha256);
+      setCopiedId(rel.id);
+      toast.success('已复制 SHA-256');
+      window.setTimeout(() => setCopiedId((prev) => (prev === rel.id ? null : prev)), 1500);
+    } catch {
+      window.prompt('复制 SHA-256 校验码', rel.sha256);
     }
   };
 
@@ -149,13 +186,16 @@ export function SoftwareReleasesSheet({
             {app.name} · 版本与安装包管理
           </DialogTitle>
           <DialogDescription className="mt-0.5 text-xs text-muted-foreground">
-            支持直接上传安装包至服务器（最高 512MB，Nginx 零拷贝断点续传）或添加外部下载链接。
+            支持直接上传安装包至服务器（最高 512MB，Nginx 零拷贝断点续传）或添加外部下载链接；同平台不同架构可各自独立标记最新版本。
           </DialogDescription>
         </div>
 
         <div className="flex-1 space-y-6 overflow-y-auto px-6 py-5">
           {/* 发布新版本表单 */}
-          <form onSubmit={handlePublish} className="space-y-4 rounded-lg border border-border bg-muted/20 p-4">
+          <form
+            onSubmit={handlePublish}
+            className="space-y-4 rounded-lg border border-border bg-muted/20 p-4"
+          >
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                 发布新版本
@@ -165,7 +205,9 @@ export function SoftwareReleasesSheet({
                   type="button"
                   onClick={() => setMode('local')}
                   className={`inline-flex items-center gap-1 rounded px-2.5 py-1 text-xs ${
-                    mode === 'local' ? 'bg-muted font-medium text-foreground' : 'text-muted-foreground'
+                    mode === 'local'
+                      ? 'bg-muted font-medium text-foreground'
+                      : 'text-muted-foreground'
                   }`}
                 >
                   <Upload className="size-3" />
@@ -175,7 +217,9 @@ export function SoftwareReleasesSheet({
                   type="button"
                   onClick={() => setMode('external')}
                   className={`inline-flex items-center gap-1 rounded px-2.5 py-1 text-xs ${
-                    mode === 'external' ? 'bg-muted font-medium text-foreground' : 'text-muted-foreground'
+                    mode === 'external'
+                      ? 'bg-muted font-medium text-foreground'
+                      : 'text-muted-foreground'
                   }`}
                 >
                   <Link2 className="size-3" />
@@ -300,7 +344,7 @@ export function SoftwareReleasesSheet({
             <div className="flex items-center justify-between pt-1">
               <label className="flex items-center gap-2 text-xs text-muted-foreground">
                 <Switch checked={isLatest} onCheckedChange={setIsLatest} />
-                标记为该平台最新版本
+                标记为该平台/架构最新版本
               </label>
               <Button type="submit" size="sm" disabled={submitting}>
                 {submitting && <Loader2 className="size-3.5 animate-spin" />}
@@ -355,9 +399,12 @@ export function SoftwareReleasesSheet({
                       </div>
 
                       <div className="flex shrink-0 items-center gap-0.5">
+                        <Button variant="ghost" size="sm" onClick={() => setEditing(rel)}>
+                          编辑
+                        </Button>
                         <Tooltip content="测试下载" side="left">
                           <Button variant="ghost" size="icon" aria-label="测试下载" asChild>
-                            <a href={`/api/public/downloads/${rel.id}`}>
+                            <a href={`/api/admin/downloads/${rel.id}`}>
                               <Download className="size-3.5" />
                             </a>
                           </Button>
@@ -397,17 +444,103 @@ export function SoftwareReleasesSheet({
                         </code>
                         <button
                           type="button"
-                          onClick={async () => {
-                            await navigator.clipboard.writeText(rel.sha256);
-                            setCopiedId(rel.id);
-                            toast.success('已复制 SHA-256');
-                            window.setTimeout(() => setCopiedId(null), 1500);
-                          }}
+                          onClick={() => void handleCopySha(rel)}
                           className="inline-flex shrink-0 items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground"
                         >
-                          {copiedId === rel.id ? <Check className="size-3" /> : <Copy className="size-3" />}
+                          {copiedId === rel.id ? (
+                            <Check className="size-3" />
+                          ) : (
+                            <Copy className="size-3" />
+                          )}
                           复制
                         </button>
+                      </div>
+                    )}
+
+                    {editing?.id === rel.id && (
+                      <div className="space-y-3 border-t border-border pt-3">
+                        <div className="grid grid-cols-3 gap-2">
+                          <Input
+                            aria-label="版本号"
+                            maxLength={64}
+                            value={editing.version}
+                            onChange={(e) => setEditing({ ...editing, version: e.target.value })}
+                          />
+                          <select
+                            aria-label="目标平台"
+                            value={editing.platform}
+                            onChange={(e) =>
+                              setEditing({
+                                ...editing,
+                                platform: e.target.value as SoftwareRelease['platform'],
+                              })
+                            }
+                            className="flex h-9 w-full rounded-md border border-input bg-card px-2 text-xs"
+                          >
+                            <option value="windows">Windows</option>
+                            <option value="macos">macOS</option>
+                            <option value="linux">Linux</option>
+                            <option value="android">Android</option>
+                            <option value="ios">iOS</option>
+                            <option value="all">全平台</option>
+                          </select>
+                          <select
+                            aria-label="架构"
+                            value={editing.arch}
+                            onChange={(e) => setEditing({ ...editing, arch: e.target.value })}
+                            className="flex h-9 w-full rounded-md border border-input bg-card px-2 text-xs"
+                          >
+                            <option value="x64">x64</option>
+                            <option value="arm64">arm64</option>
+                            <option value="universal">universal</option>
+                            <option value="any">通用</option>
+                          </select>
+                        </div>
+                        <Textarea
+                          aria-label="更新日志"
+                          placeholder="更新日志"
+                          value={editing.changelog}
+                          onChange={(e) => setEditing({ ...editing, changelog: e.target.value })}
+                        />
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                          <label className="flex items-center gap-2 text-muted-foreground">
+                            <Switch
+                              checked={editing.isLatest}
+                              onCheckedChange={(v) => setEditing({ ...editing, isLatest: v })}
+                            />
+                            标记为该平台/架构最新版本
+                          </label>
+                          <div className="flex items-center gap-2">
+                            <Button size="sm" variant="outline" onClick={() => setEditing(null)}>
+                              取消
+                            </Button>
+                            <Button
+                              size="sm"
+                              disabled={submitting || !editing.version.trim()}
+                              onClick={async () => {
+                                setSubmitting(true);
+                                try {
+                                  await adminApi.updateRelease(rel.id, {
+                                    version: editing.version,
+                                    platform: editing.platform,
+                                    arch: editing.arch,
+                                    changelog: editing.changelog,
+                                    isLatest: editing.isLatest,
+                                  });
+                                  setEditing(null);
+                                  onChanged();
+                                  toast.success('版本已更新');
+                                } catch (err) {
+                                  toast.error(err instanceof Error ? err.message : '更新失败');
+                                } finally {
+                                  setSubmitting(false);
+                                }
+                              }}
+                            >
+                              保存版本
+                            </Button>
+                          </div>
+                        </div>
                       </div>
                     )}
                   </li>

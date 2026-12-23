@@ -5,6 +5,12 @@ export interface SiteProfileSetting {
   email: string;
   github: string;
   footerNote: string;
+  keywords?: string;
+  favicon?: string;
+  shareImage?: string;
+  layout?: string;
+  modules?: string;
+  intro?: string;
 }
 
 export interface DefaultThemeSetting {
@@ -76,7 +82,6 @@ export interface SoftwareRelease {
   platform: 'windows' | 'macos' | 'linux' | 'android' | 'ios' | 'all';
   arch: string;
   sourceType: 'local' | 'external';
-  filePath: string;
   fileName: string;
   fileSize: number;
   sha256: string;
@@ -88,6 +93,7 @@ export interface SoftwareRelease {
 }
 
 export interface SoftwareApp {
+  showcase?: { screenshots?: string[]; requirements?: string; instructions?: string; faq?: string };
   id: number;
   slug: string;
   name: string;
@@ -110,7 +116,6 @@ export interface BootstrapData {
   settings: PortalSettings;
   groups: NavGroup[];
   sites: NavSite[];
-  software: SoftwareApp[];
 }
 
 export interface ApiResponse<T> {

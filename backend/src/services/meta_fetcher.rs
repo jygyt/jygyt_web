@@ -1,5 +1,6 @@
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::Path;
+use std::time::Duration;
 
 use scraper::{Html, Selector};
 use serde::Serialize;
@@ -19,6 +20,46 @@ pub struct FetchedMeta {
     pub title: String,
     pub description: String,
     pub icon_path: Option<String>,
+}
+
+pub fn validate_http_url(raw: &str, field_name: &str) -> AppResult<String> {
+    let trimmed = raw.trim();
+    let parsed =
+        Url::parse(trimmed).map_err(|_| AppError::BadRequest(format!("{field_name}格式不正确")))?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Err(AppError::BadRequest(format!(
+            "{field_name}仅支持 http 或 https 协议"
+        )));
+    }
+    Ok(trimmed.to_string())
+}
+
+pub fn validate_optional_http_url(raw: Option<String>, field_name: &str) -> AppResult<Option<String>> {
+    match raw {
+        Some(v) => {
+            let trimmed = v.trim();
+            if trimmed.is_empty() {
+                Ok(None)
+            } else {
+                Ok(Some(validate_http_url(trimmed, field_name)?))
+            }
+        }
+        None => Ok(None),
+    }
+}
+
+pub fn validate_media_or_http_url(raw: &str, field_name: &str) -> AppResult<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(String::new());
+    }
+    if trimmed.starts_with("/uploads/") || trimmed.starts_with("preset:") {
+        if trimmed.contains("..") || trimmed.contains('\\') {
+            return Err(AppError::BadRequest(format!("{field_name}路径不合法")));
+        }
+        return Ok(trimmed.to_string());
+    }
+    validate_http_url(trimmed, field_name)
 }
 
 pub fn is_safe_ip(ip: IpAddr) -> bool {
@@ -57,8 +98,11 @@ fn is_safe_ipv6(v6: Ipv6Addr) -> bool {
         || is_link_local)
 }
 
-pub async fn validate_public_url(raw: &str) -> AppResult<Url> {
-    let parsed = Url::parse(raw.trim()).map_err(|_| AppError::BadRequest("网址格式不正确".into()))?;
+/// Validate a URL for SSRF safety and return its resolved safe SocketAddrs so
+/// callers can pin the connection target and avoid DNS rebinding (TOCTOU).
+pub async fn validate_public_url(raw: &str) -> AppResult<(Url, Vec<SocketAddr>)> {
+    let parsed =
+        Url::parse(raw.trim()).map_err(|_| AppError::BadRequest("网址格式不正确".into()))?;
     match parsed.scheme() {
         "http" | "https" => {}
         _ => return Err(AppError::BadRequest("仅支持 http 或 https 协议".into())),
@@ -73,42 +117,65 @@ pub async fn validate_public_url(raw: &str) -> AppResult<Url> {
         return Err(AppError::BadRequest("禁止抓取本地或内网地址".into()));
     }
 
+    let port = parsed.port_or_known_default().unwrap_or(80);
     if let Ok(ip) = host.parse::<IpAddr>() {
         if !is_safe_ip(ip) {
             return Err(AppError::BadRequest("禁止抓取内网或保留网段 IP".into()));
         }
-        return Ok(parsed);
+        return Ok((parsed, vec![SocketAddr::new(ip, port)]));
     }
 
-    let port = parsed.port_or_known_default().unwrap_or(80);
     let addrs = tokio::net::lookup_host((host, port))
         .await
         .map_err(|_| AppError::BadRequest("目标域名解析失败".into()))?;
 
-    let mut resolved_any = false;
+    let mut safe_addrs = Vec::new();
     for sock in addrs {
-        resolved_any = true;
         if !is_safe_ip(sock.ip()) {
-            return Err(AppError::BadRequest("目标域名解析到内网 IP，已拒绝抓取".into()));
+            return Err(AppError::BadRequest(
+                "目标域名解析到内网 IP，已拒绝抓取".into(),
+            ));
         }
+        safe_addrs.push(sock);
     }
 
-    if !resolved_any {
+    if safe_addrs.is_empty() {
         return Err(AppError::BadRequest("未解析到有效公网地址".into()));
     }
 
-    Ok(parsed)
+    Ok((parsed, safe_addrs))
+}
+
+pub fn build_pinned_client(
+    url: &Url,
+    addrs: &[SocketAddr],
+    timeout: Duration,
+) -> AppResult<reqwest::Client> {
+    let mut builder = reqwest::Client::builder()
+        .user_agent("NavPortalBot/1.0 (+https://github.com/jygyt/jygyt_web)")
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(timeout);
+
+    if let Some(host) = url.host_str() {
+        if host.parse::<IpAddr>().is_err() && !addrs.is_empty() {
+            builder = builder.resolve_to_addrs(host, addrs);
+        }
+    }
+
+    builder
+        .build()
+        .map_err(|e| AppError::Internal(format!("构建安全请求客户端失败: {e}")))
 }
 
 pub async fn safe_get_bytes(
-    client: &reqwest::Client,
     raw_url: &str,
     max_bytes: usize,
 ) -> AppResult<(Url, String, Vec<u8>)> {
-    let mut current = validate_public_url(raw_url).await?;
+    let (mut current, mut addrs) = validate_public_url(raw_url).await?;
 
     for _ in 0..=MAX_REDIRECTS {
-        let resp = client
+        let client = build_pinned_client(&current, &addrs, Duration::from_secs(5))?;
+        let mut resp = client
             .get(current.clone())
             .send()
             .await
@@ -122,7 +189,9 @@ pub async fn safe_get_bytes(
                 let next = current
                     .join(loc_str)
                     .map_err(|_| AppError::BadRequest("无法解析重定向地址".into()))?;
-                current = validate_public_url(next.as_str()).await?;
+                let (validated_url, validated_addrs) = validate_public_url(next.as_str()).await?;
+                current = validated_url;
+                addrs = validated_addrs;
                 continue;
             }
         }
@@ -147,27 +216,31 @@ pub async fn safe_get_bytes(
             }
         }
 
-        let bytes = resp
-            .bytes()
+        // Stream chunks and abort immediately if chunked responses exceed max_bytes.
+        let mut buf = Vec::with_capacity(
+            resp.content_length()
+                .map(|l| (l as usize).min(max_bytes))
+                .unwrap_or(16 * 1024),
+        );
+        while let Some(chunk) = resp
+            .chunk()
             .await
-            .map_err(|e| AppError::BadRequest(format!("读取响应体失败: {e}")))?;
-
-        if bytes.len() > max_bytes {
-            return Err(AppError::BadRequest("目标响应体积超出安全限制".into()));
+            .map_err(|e| AppError::BadRequest(format!("读取响应体失败: {e}")))?
+        {
+            if buf.len().saturating_add(chunk.len()) > max_bytes {
+                return Err(AppError::BadRequest("目标响应体积超出安全限制".into()));
+            }
+            buf.extend_from_slice(&chunk);
         }
 
-        return Ok((current, content_type, bytes.to_vec()));
+        return Ok((current, content_type, buf));
     }
 
     Err(AppError::BadRequest("重定向次数超出限制".into()))
 }
 
-pub async fn fetch_site_meta(
-    client: &reqwest::Client,
-    upload_dir: &Path,
-    raw_url: &str,
-) -> AppResult<FetchedMeta> {
-    let (final_url, _ct, html_bytes) = safe_get_bytes(client, raw_url, MAX_HTML_BYTES).await?;
+pub async fn fetch_site_meta(upload_dir: &Path, raw_url: &str) -> AppResult<FetchedMeta> {
+    let (final_url, _ct, html_bytes) = safe_get_bytes(raw_url, MAX_HTML_BYTES).await?;
     let html_str = String::from_utf8_lossy(&html_bytes).to_string();
 
     let (title, description, icon_candidates) = {
@@ -180,16 +253,17 @@ pub async fn fetch_site_meta(
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| final_url.host_str().unwrap_or("未命名站点").to_string());
 
-        let description = Selector::parse(r#"meta[name="description"], meta[property="og:description"]"#)
-            .ok()
-            .and_then(|sel| {
-                doc.select(&sel)
-                    .filter_map(|el| el.value().attr("content"))
-                    .map(str::trim)
-                    .find(|s| !s.is_empty())
-                    .map(ToString::to_string)
-            })
-            .unwrap_or_default();
+        let description =
+            Selector::parse(r#"meta[name="description"], meta[property="og:description"]"#)
+                .ok()
+                .and_then(|sel| {
+                    doc.select(&sel)
+                        .filter_map(|el| el.value().attr("content"))
+                        .map(str::trim)
+                        .find(|s| !s.is_empty())
+                        .map(ToString::to_string)
+                })
+                .unwrap_or_default();
 
         let mut candidates: Vec<String> = Vec::new();
         if let Ok(sel) = Selector::parse("link[rel]") {
@@ -216,7 +290,7 @@ pub async fn fetch_site_meta(
 
     let mut saved_icon = None;
     for icon_url in icon_candidates.into_iter().take(4) {
-        if let Ok((_u, ct, data)) = safe_get_bytes(client, &icon_url, MAX_ICON_BYTES).await {
+        if let Ok((_u, ct, data)) = safe_get_bytes(&icon_url, MAX_ICON_BYTES).await {
             if let Some(ext) = detect_safe_image_ext(&data, &ct) {
                 let dir = upload_dir.join("icons");
                 if fs::create_dir_all(&dir).await.is_ok() {
@@ -238,6 +312,28 @@ pub async fn fetch_site_meta(
     })
 }
 
+fn has_svg_event_handler(lower: &str) -> bool {
+    let bytes = lower.as_bytes();
+    for i in 0..bytes.len().saturating_sub(4) {
+        let prev_is_boundary = i == 0 || bytes[i - 1].is_ascii_whitespace() || bytes[i - 1] == b'/' || bytes[i - 1] == b'<';
+        if prev_is_boundary && bytes[i] == b'o' && bytes[i + 1] == b'n' {
+            let mut j = i + 2;
+            while j < bytes.len() && bytes[j].is_ascii_alphabetic() {
+                j += 1;
+            }
+            if j > i + 2 {
+                while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+                    j += 1;
+                }
+                if j < bytes.len() && bytes[j] == b'=' {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
 pub fn detect_safe_image_ext(bytes: &[u8], content_type: &str) -> Option<&'static str> {
     if let Some(kind) = infer::get(bytes) {
         return match kind.extension() {
@@ -250,13 +346,23 @@ pub fn detect_safe_image_ext(bytes: &[u8], content_type: &str) -> Option<&'stati
         };
     }
 
-    // SVG 无二进制魔数，做文本特征校验
+    // SVG 无二进制魔数，做文本与主动内容安全校验
     if content_type.contains("svg") || bytes.len() < 256 * 1024 {
         if let Ok(text) = std::str::from_utf8(bytes) {
             let trimmed = text.trim_start();
+            let lower = trimmed.to_lowercase();
+            let dangerous = lower.contains("<script")
+                || lower.contains("javascript:")
+                || lower.contains("vbscript:")
+                || lower.contains("<foreignobject")
+                || lower.contains("<iframe")
+                || lower.contains("<object")
+                || lower.contains("<embed")
+                || lower.contains("data:text/html")
+                || has_svg_event_handler(&lower);
             if (trimmed.starts_with("<svg") || trimmed.starts_with("<?xml"))
-                && trimmed.contains("<svg")
-                && !trimmed.to_lowercase().contains("<script")
+                && lower.contains("<svg")
+                && !dangerous
             {
                 return Some("svg");
             }
@@ -284,10 +390,26 @@ mod tests {
     }
 
     #[test]
-    fn svg_script_is_rejected() {
+    fn svg_active_content_is_rejected() {
         let safe_svg = b"<svg xmlns='http://www.w3.org/2000/svg'><circle r='4'/></svg>";
-        let xss_svg = b"<svg><script>alert(1)</script></svg>";
+        let xss_script = b"<svg><script>alert(1)</script></svg>";
+        let xss_onload = b"<svg onload='alert(1)'><circle r='4'/></svg>";
+        let xss_href = b"<svg><a href='javascript:alert(1)'>x</a></svg>";
+        let xss_foreign = b"<svg><foreignObject><body></body></foreignObject></svg>";
         assert_eq!(detect_safe_image_ext(safe_svg, "image/svg+xml"), Some("svg"));
-        assert_eq!(detect_safe_image_ext(xss_svg, "image/svg+xml"), None);
+        assert_eq!(detect_safe_image_ext(xss_script, "image/svg+xml"), None);
+        assert_eq!(detect_safe_image_ext(xss_onload, "image/svg+xml"), None);
+        assert_eq!(detect_safe_image_ext(xss_href, "image/svg+xml"), None);
+        assert_eq!(detect_safe_image_ext(xss_foreign, "image/svg+xml"), None);
+    }
+
+    #[test]
+    fn validates_http_and_media_urls() {
+        assert!(validate_http_url("https://example.com/a", "链接").is_ok());
+        assert!(validate_http_url("javascript:alert(1)", "链接").is_err());
+        assert!(validate_media_or_http_url("/uploads/icons/a.png", "图标").is_ok());
+        assert!(validate_media_or_http_url("preset:dune", "壁纸").is_ok());
+        assert!(validate_media_or_http_url("/uploads/../etc/passwd", "图标").is_err());
+        assert!(validate_media_or_http_url("javascript:alert(1)", "图标").is_err());
     }
 }

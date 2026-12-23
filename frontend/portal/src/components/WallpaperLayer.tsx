@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 interface WallpaperLayerProps {
   wallpaperUrl: string;
@@ -14,6 +14,11 @@ export const WALLPAPER_PRESETS = [
 
 export function WallpaperLayer({ wallpaperUrl, blur, maskOpacity }: WallpaperLayerProps) {
   const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [wallpaperUrl]);
+
   const effectivePreset =
     wallpaperUrl.startsWith('preset:') || imgFailed || !wallpaperUrl
       ? wallpaperUrl.startsWith('preset:')

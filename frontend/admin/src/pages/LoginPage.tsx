@@ -30,6 +30,14 @@ export function LoginPage() {
     try {
       await adminApi.login(values.username, values.password);
       toast.success('登录成功，欢迎回来');
+      const rawRedirect = new URLSearchParams(window.location.search).get('redirect');
+      if (rawRedirect && rawRedirect.startsWith('/') && !rawRedirect.startsWith('//')) {
+        const normalized = rawRedirect.replace(/^\/admin(?=\/|$)/, '') || '/';
+        if (normalized !== '/login') {
+          window.location.assign(rawRedirect.startsWith('/admin') ? rawRedirect : `/admin${normalized}`);
+          return;
+        }
+      }
       void navigate({ to: '/' });
     } catch (err) {
       toast.error(err instanceof Error ? err.message : '登录失败');

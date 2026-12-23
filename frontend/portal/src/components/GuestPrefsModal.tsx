@@ -162,6 +162,11 @@ export function GuestPrefsModal({ open, settings, onClose }: GuestPrefsModalProp
             <div className="border-t border-white/10 pt-4 text-xs text-zinc-400">
               <p className="font-medium text-zinc-200">{profile.title}</p>
               {profile.subtitle && <p className="mt-1">{profile.subtitle}</p>}
+              {profile.intro && (
+                <p className="mt-1.5 whitespace-pre-line leading-relaxed text-zinc-300">
+                  {profile.intro}
+                </p>
+              )}
               <div className="mt-2 flex flex-wrap gap-3">
                 {profile.github && (
                   <a

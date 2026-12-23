@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   flexRender,
@@ -9,16 +9,25 @@ import {
   type RowSelectionState,
   type SortingState,
 } from '@tanstack/react-table';
-import { DndContext, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core';
+import {
+  DndContext,
+  PointerSensor,
+  closestCenter,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+} from '@dnd-kit/core';
 import { SortableContext, arrayMove, rectSortingStrategy, useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import {
   AlertTriangle,
+  ArrowUpDown,
   CheckCircle2,
   CircleDashed,
   ExternalLink,
   Eye,
   EyeOff,
+  FolderInput,
   Globe,
   GripHorizontal,
   LayoutGrid,
@@ -43,6 +52,7 @@ import {
 import { EmptyState, Skeleton, ToneBadge } from '@/components/ui/primitives';
 import { SiteSheet } from '@/features/sites/SiteSheet';
 import { adminApi, type NavSite } from '@/lib/api';
+import { resolveLucideIcon } from '@/lib/icons';
 
 type StatusTab = 'all' | 'visible' | 'hidden' | 'featured';
 
@@ -61,7 +71,9 @@ function SortableSiteTile({ site }: { site: NavSite }) {
       <GripHorizontal className="size-4 shrink-0 text-muted-foreground" />
       <div className="min-w-0 flex-1">
         <p className="truncate text-sm font-medium">{site.title}</p>
-        <p className="truncate text-xs text-muted-foreground">{site.cardSize} · #{site.sortOrder}</p>
+        <p className="truncate text-xs text-muted-foreground">
+          {site.cardSize} · #{site.sortOrder}
+        </p>
       </div>
     </div>
   );
@@ -86,10 +98,18 @@ export function SitesPage() {
   const [viewMode, setViewMode] = useState<'table' | 'grid'>('table');
   const [sorting, setSorting] = useState<SortingState>([]);
   const [rowSelection, setRowSelection] = useState<RowSelectionState>({});
+  const [moveTargetGroupId, setMoveTargetGroupId] = useState<string>('');
   const [sheetOpen, setSheetOpen] = useState(false);
   const [editingSite, setEditingSite] = useState<NavSite | null>(null);
+  const [gridOrdered, setGridOrdered] = useState<NavSite[]>([]);
 
   const groupMap = useMemo(() => new Map(groups.map((g) => [g.id, g.name])), [groups]);
+
+  useEffect(() => {
+    if (!moveTargetGroupId && groups.length > 0) {
+      setMoveTargetGroupId(String(groups[0].id));
+    }
+  }, [groups, moveTargetGroupId]);
 
   const counts = useMemo(
     () => ({
@@ -119,6 +139,12 @@ export function SitesPage() {
       return true;
     });
   }, [sites, statusTab, groupFilter, search]);
+
+  const canDragGrid = groupFilter !== 'all' && statusTab === 'all' && search.trim() === '';
+
+  useEffect(() => {
+    setGridOrdered(filteredSites);
+  }, [filteredSites]);
 
   const invalidateAll = () => {
     void queryClient.invalidateQueries({ queryKey: ['admin-sites'] });
@@ -151,13 +177,17 @@ export function SitesPage() {
       toast.success('作品拖拽排序已保存');
       invalidateAll();
     },
-    onError: (e: Error) => toast.error(e.message),
+    onError: (e: Error) => {
+      toast.error(e.message);
+      setGridOrdered(filteredSites);
+    },
   });
 
   const columns = useMemo<ColumnDef<NavSite>[]>(
     () => [
       {
         id: 'select',
+        enableSorting: false,
         header: ({ table }) => (
           <input
             type="checkbox"
@@ -182,6 +212,7 @@ export function SitesPage() {
         header: '作品 / 链接',
         cell: ({ row }) => {
           const s = row.original;
+          const LucideIcon = resolveLucideIcon(s.iconValue);
           return (
             <div className="flex min-w-0 items-center gap-2.5">
               <span
@@ -192,6 +223,8 @@ export function SitesPage() {
               >
                 {s.iconType === 'image' && s.iconValue ? (
                   <img src={s.iconValue} alt="" className="size-7 rounded object-contain" />
+                ) : s.iconType === 'lucide' ? (
+                  <LucideIcon className="size-4" />
                 ) : (
                   (s.iconValue || s.title).slice(0, 2)
                 )}
@@ -275,6 +308,7 @@ export function SitesPage() {
       },
       {
         id: 'actions',
+        enableSorting: false,
         header: () => <span className="block text-right">操作</span>,
         cell: ({ row }) => {
           const s = row.original;
@@ -357,12 +391,14 @@ export function SitesPage() {
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
 
   const handleGridDragEnd = (event: DragEndEvent) => {
+    if (!canDragGrid) return;
     const { active, over } = event;
     if (!over || active.id === over.id) return;
-    const oldIdx = filteredSites.findIndex((s) => s.id === active.id);
-    const newIdx = filteredSites.findIndex((s) => s.id === over.id);
+    const oldIdx = gridOrdered.findIndex((s) => s.id === active.id);
+    const newIdx = gridOrdered.findIndex((s) => s.id === over.id);
     if (oldIdx === -1 || newIdx === -1) return;
-    const moved = arrayMove(filteredSites, oldIdx, newIdx);
+    const moved = arrayMove(gridOrdered, oldIdx, newIdx);
+    setGridOrdered(moved);
     reorderMut.mutate(
       moved.map((item, idx) => ({
         id: item.id,
@@ -378,7 +414,7 @@ export function SitesPage() {
         <div>
           <h1 className="text-2xl font-semibold tracking-tight leading-tight">作品与资源管理</h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            维护前台展示的全部项目卡片，支持批量操作、一键抓图与可视化网格拖拽排序。
+            维护前台展示的全部项目卡片，支持批量操作、一键抓图与按分类可视化拖拽排序。
           </p>
         </div>
 
@@ -394,7 +430,7 @@ export function SitesPage() {
         </Button>
       </div>
 
-      {/* 单行 ui-craft Filter Bar：带计数分段切换 + 分类筛选 + 视图切换 + 右侧紧凑搜索 */}
+      {/* Filter Bar */}
       <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-card px-3 py-2">
         <div className="inline-flex items-center rounded-md border border-border bg-background p-0.5">
           {(
@@ -440,7 +476,9 @@ export function SitesPage() {
             type="button"
             onClick={() => setViewMode('table')}
             className={`inline-flex items-center gap-1 rounded px-2 py-1 text-xs ${
-              viewMode === 'table' ? 'bg-muted font-medium text-foreground' : 'text-muted-foreground'
+              viewMode === 'table'
+                ? 'bg-muted font-medium text-foreground'
+                : 'text-muted-foreground'
             }`}
           >
             <Table2 className="size-3.5" />
@@ -448,9 +486,18 @@ export function SitesPage() {
           </button>
           <button
             type="button"
-            onClick={() => setViewMode('grid')}
+            onClick={() => {
+              setViewMode('grid');
+              if (groupFilter === 'all' && groups.length > 0) {
+                setGroupFilter(String(groups[0].id));
+                setStatusTab('all');
+                setSearch('');
+              }
+            }}
             className={`inline-flex items-center gap-1 rounded px-2 py-1 text-xs ${
-              viewMode === 'grid' ? 'bg-muted font-medium text-foreground' : 'text-muted-foreground'
+              viewMode === 'grid'
+                ? 'bg-muted font-medium text-foreground'
+                : 'text-muted-foreground'
             }`}
           >
             <LayoutGrid className="size-3.5" />
@@ -474,9 +521,40 @@ export function SitesPage() {
 
       {/* 批量操作条 */}
       {selectedIds.length > 0 && viewMode === 'table' && (
-        <div className="flex items-center justify-between rounded-lg border border-primary/30 bg-primary/5 px-4 py-2 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-primary/30 bg-primary/5 px-4 py-2 text-xs">
           <span className="font-medium tabular-nums">已选择 {selectedIds.length} 项</span>
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {groups.length > 0 && (
+              <div className="flex items-center gap-1">
+                <select
+                  aria-label="选择目标分类"
+                  value={moveTargetGroupId}
+                  onChange={(e) => setMoveTargetGroupId(e.target.value)}
+                  className="h-8 rounded-md border border-input bg-background px-2 text-xs"
+                >
+                  {groups.map((g) => (
+                    <option key={g.id} value={String(g.id)}>
+                      {g.name}
+                    </option>
+                  ))}
+                </select>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={!moveTargetGroupId || batchMut.isPending}
+                  onClick={() =>
+                    batchMut.mutate({
+                      ids: selectedIds,
+                      action: 'move',
+                      targetGroupId: Number(moveTargetGroupId),
+                    })
+                  }
+                >
+                  <FolderInput className="size-3.5" />
+                  移动分类
+                </Button>
+              </div>
+            )}
             <Button
               size="sm"
               variant="outline"
@@ -512,6 +590,28 @@ export function SitesPage() {
           {[0, 1, 2, 3, 4].map((i) => (
             <Skeleton key={i} className="h-12 w-full" />
           ))}
+        </div>
+      ) : viewMode === 'grid' && !canDragGrid ? (
+        <div className="rounded-lg border border-border bg-card">
+          <EmptyState
+            icon={<LayoutGrid className="size-5" />}
+            title="请先选定单个分类后再拖拽排序"
+            description="为防止跨分类或筛选子集覆盖排序号，拖拽排序仅针对单个完整分类开放。"
+            action={
+              groups.length > 0 ? (
+                <Button
+                  size="sm"
+                  onClick={() => {
+                    setGroupFilter(String(groups[0].id));
+                    setStatusTab('all');
+                    setSearch('');
+                  }}
+                >
+                  切换到「{groups[0].name}」开始排序
+                </Button>
+              ) : undefined
+            }
+          />
         </div>
       ) : filteredSites.length === 0 ? (
         <div className="rounded-lg border border-border bg-card">
@@ -554,12 +654,16 @@ export function SitesPage() {
       ) : viewMode === 'grid' ? (
         <div className="space-y-3">
           <p className="text-xs text-muted-foreground">
-            提示：按住卡片任意位置拖拽调整展示顺序，松手后自动保存到 PostgreSQL（建议先筛选单个分类排序效果最佳）。
+            正在对分类「{groupMap.get(Number(groupFilter)) ?? groupFilter}」排序：按住卡片拖拽调整顺序，松手后自动保存。
           </p>
-          <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleGridDragEnd}>
-            <SortableContext items={filteredSites.map((s) => s.id)} strategy={rectSortingStrategy}>
+          <DndContext
+            sensors={sensors}
+            collisionDetection={closestCenter}
+            onDragEnd={handleGridDragEnd}
+          >
+            <SortableContext items={gridOrdered.map((s) => s.id)} strategy={rectSortingStrategy}>
               <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                {filteredSites.map((site) => (
+                {gridOrdered.map((site) => (
                   <SortableSiteTile key={site.id} site={site} />
                 ))}
               </div>
@@ -572,13 +676,25 @@ export function SitesPage() {
             <thead className="sticky top-0 z-10 border-b border-border bg-muted/40 text-[10.5px] font-semibold uppercase tracking-wider text-muted-foreground">
               {table.getHeaderGroups().map((hg) => (
                 <tr key={hg.id}>
-                  {hg.headers.map((header) => (
-                    <th key={header.id} className="px-4 py-2.5 font-semibold">
-                      {header.isPlaceholder
-                        ? null
-                        : flexRender(header.column.columnDef.header, header.getContext())}
-                    </th>
-                  ))}
+                  {hg.headers.map((header) => {
+                    const sortable = header.column.getCanSort();
+                    return (
+                      <th key={header.id} className="px-4 py-2.5 font-semibold">
+                        {header.isPlaceholder ? null : sortable ? (
+                          <button
+                            type="button"
+                            onClick={header.column.getToggleSortingHandler()}
+                            className="inline-flex items-center gap-1 hover:text-foreground"
+                          >
+                            {flexRender(header.column.columnDef.header, header.getContext())}
+                            <ArrowUpDown className="size-3 opacity-60" />
+                          </button>
+                        ) : (
+                          flexRender(header.column.columnDef.header, header.getContext())
+                        )}
+                      </th>
+                    );
+                  })}
                 </tr>
               ))}
             </thead>

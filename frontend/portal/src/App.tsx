@@ -1,21 +1,66 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Toaster } from 'sonner';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Toaster, toast } from 'sonner';
+import { activity } from '@/api/public';
 import { ClockWidget } from '@/components/ClockWidget';
 import { GuestPrefsModal } from '@/components/GuestPrefsModal';
 import { IframePreviewModal } from '@/components/IframePreviewModal';
 import { SearchBar } from '@/components/SearchBar';
 import { SideNav } from '@/components/SideNav';
 import { SiteGrid } from '@/components/SiteGrid';
-import { SoftwareDetailPage } from '@/components/SoftwareDetailPage';
 import { SoftwareGrid } from '@/components/SoftwareGrid';
 import { TopBarActions } from '@/components/TopBarActions';
 import { WallpaperLayer } from '@/components/WallpaperLayer';
 import { useLocalPrefStore } from '@/stores/useLocalPrefStore';
-import { usePortalStore } from '@/stores/usePortalStore';
-import type { NavSite } from '@/types/portal';
+import { usePortalStore, type ActiveNavView } from '@/stores/usePortalStore';
+import type { NavSite, SoftwareApp } from '@/types/portal';
+import { applySiteProfileHead } from '@/utils/head';
+
+const SoftwareDetailPage = lazy(async () => ({
+  default: (await import('@/components/SoftwareDetailPage')).SoftwareDetailPage,
+}));
+
+type RouteMatch =
+  | { kind: 'home' }
+  | { kind: 'software_list' }
+  | { kind: 'software_detail'; slug: string }
+  | { kind: 'not_found' };
+
+function parseRoute(pathname: string): RouteMatch {
+  if (pathname === '/' || pathname === '') return { kind: 'home' };
+  if (/^\/software\/?$/.test(pathname)) return { kind: 'software_list' };
+  const detail = pathname.match(/^\/software\/([^/]+)\/?$/);
+  if (detail) {
+    try {
+      return { kind: 'software_detail', slug: decodeURIComponent(detail[1]) };
+    } catch {
+      return { kind: 'software_detail', slug: detail[1] };
+    }
+  }
+  return { kind: 'not_found' };
+}
+
+function parseCustomModules(raw?: string): Array<'intro' | 'sites' | 'software'> {
+  const source = (raw || '介绍,作品,软件')
+    .split(/[,，]/)
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+  const out: Array<'intro' | 'sites' | 'software'> = [];
+  for (const token of source) {
+    const mapped =
+      token === '介绍' || token === 'intro'
+        ? 'intro'
+        : token === '作品' || token === '导航' || token === 'sites'
+          ? 'sites'
+          : token === '软件' || token === 'software'
+            ? 'software'
+            : null;
+    if (mapped && !out.includes(mapped)) out.push(mapped);
+  }
+  return out.length > 0 ? out : ['sites'];
+}
 
 export function App() {
-  const { loading, error, settings, groups, sites, software, activeGroupId, load, setActiveGroupId } =
+  const { loading, error, settings, groups, sites, activeGroupId, load, setActiveGroupId } =
     usePortalStore();
 
   const {
@@ -30,26 +75,168 @@ export function App() {
     showLunarOverride,
   } = useLocalPrefStore();
 
+  const [pathname, setPathname] = useState(() => window.location.pathname);
   const [prefsOpen, setPrefsOpen] = useState(false);
-  const [iframeSite, setIframeSite] = useState<{ title: string; url: string } | null>(null);
-  const slug = location.pathname.match(/^\/software\/([^/]+)\/?$/)?.[1];
-  const selected = software.find((app) => app.slug === slug);
+  const [iframeSite, setIframeSite] = useState<{ id: number; title: string; url: string } | null>(
+    null,
+  );
+  const [softwareList, setSoftwareList] = useState<SoftwareApp[]>([]);
+  const [softwareBusy, setSoftwareBusy] = useState(true);
+  const [softwareError, setSoftwareError] = useState<string | null>(null);
+  const [detailApp, setDetailApp] = useState<SoftwareApp | null>(null);
+  const [detailBusy, setDetailBusy] = useState(false);
+  const [detailError, setDetailError] = useState<string | null>(null);
+  const [retryList, setRetryList] = useState(0);
+  const [retryDetail, setRetryDetail] = useState(0);
+
+  const reportedBrokenRef = useRef<Set<number>>(new Set());
+  const defaultLayoutAppliedRef = useRef(false);
+
+  const route = useMemo(() => parseRoute(pathname), [pathname]);
+  const detailSlug = route.kind === 'software_detail' ? route.slug : null;
+
+  const navigate = useCallback((nextPath: string, replace = false) => {
+    if (window.location.pathname !== nextPath) {
+      if (replace) {
+        window.history.replaceState(null, '', nextPath);
+      } else {
+        window.history.pushState(null, '', nextPath);
+      }
+    }
+    setPathname(nextPath);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
+  // Load bootstrap settings/groups/sites on mount (including direct visits to /software/:slug)
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  // Keep pathname & active view synchronized with browser back/forward
+  useEffect(() => {
+    const sync = () => setPathname(window.location.pathname);
+    window.addEventListener('popstate', sync);
+    return () => window.removeEventListener('popstate', sync);
+  }, []);
+
+  useEffect(() => {
+    if (route.kind === 'software_list') {
+      setActiveGroupId('software');
+    } else if (route.kind === 'home') {
+      const groupParam = new URLSearchParams(window.location.search).get('group');
+      const parsedGroup = groupParam ? Number(groupParam) : NaN;
+      if (Number.isInteger(parsedGroup) && parsedGroup > 0) {
+        setActiveGroupId(parsedGroup);
+      } else if (activeGroupId === 'software') {
+        setActiveGroupId('all');
+      }
+    }
+  }, [route.kind, setActiveGroupId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Apply configured homepage layout when landing on `/`
+  useEffect(() => {
+    const layout = settings.site_profile?.layout;
+    if (!layout || defaultLayoutAppliedRef.current) return;
+    defaultLayoutAppliedRef.current = true;
+    if (route.kind === 'home' && layout === 'software') {
+      setActiveGroupId('software');
+    }
+  }, [route.kind, settings.site_profile?.layout, setActiveGroupId]);
+
+  // Apply site head metadata when not on software detail page
+  useEffect(() => {
+    if (route.kind === 'software_detail') return;
+    if (route.kind === 'software_list') {
+      const base = settings.site_profile?.title;
+      applySiteProfileHead(settings.site_profile, base ? `软件下载 · ${base}` : '软件下载');
+    } else if (route.kind === 'not_found') {
+      applySiteProfileHead(settings.site_profile, '页面不存在');
+    } else {
+      applySiteProfileHead(settings.site_profile);
+    }
+  }, [route.kind, settings.site_profile]);
+
+  // Fetch software catalog list
+  useEffect(() => {
+    const controller = new AbortController();
+    setSoftwareBusy(true);
+    setSoftwareError(null);
+    void (async () => {
+      try {
+        const response = await fetch('/api/public/software', { signal: controller.signal });
+        if (!response.ok) throw new Error();
+        const result = await response.json();
+        if (result.code !== 0) throw new Error();
+        setSoftwareList(result.data);
+      } catch {
+        if (!controller.signal.aborted) setSoftwareError('软件加载失败');
+      } finally {
+        if (!controller.signal.aborted) setSoftwareBusy(false);
+      }
+    })();
+    return () => controller.abort();
+  }, [retryList]);
+
+  // Fetch software detail when visiting `/software/:slug`
+  useEffect(() => {
+    if (!detailSlug) {
+      setDetailApp(null);
+      setDetailError(null);
+      setDetailBusy(false);
+      return;
+    }
+    const controller = new AbortController();
+    setDetailBusy(true);
+    setDetailError(null);
+    setDetailApp(null);
+    void (async () => {
+      try {
+        const response = await fetch(`/api/public/software/${encodeURIComponent(detailSlug)}`, {
+          signal: controller.signal,
+        });
+        if (response.status === 404) {
+          setDetailApp(null);
+          return;
+        }
+        if (!response.ok) throw new Error();
+        const result = await response.json();
+        if (result.code !== 0) throw new Error();
+        const loaded = result.data as SoftwareApp;
+        if (loaded.slug !== detailSlug) {
+          const canonical = `/software/${encodeURIComponent(loaded.slug)}`;
+          window.history.replaceState(null, '', canonical);
+          setPathname(canonical);
+        }
+        setDetailApp(loaded);
+      } catch {
+        if (!controller.signal.aborted) setDetailError('软件加载失败');
+      } finally {
+        if (!controller.signal.aborted) setDetailBusy(false);
+      }
+    })();
+    return () => controller.abort();
+  }, [detailSlug, retryDetail]);
+
+  // Record one daily view per browser tab session
+  useEffect(() => {
+    try {
+      if (sessionStorage.getItem('nav-portal-viewed-v1')) return;
+      sessionStorage.setItem('nav-portal-viewed-v1', '1');
+    } catch {
+      // Ignore storage access errors in restricted privacy contexts
+    }
+    const timer = window.setTimeout(() => void activity('view').catch(() => {}), 0);
+    return () => window.clearTimeout(timer);
+  }, []);
 
   const minimalMode = preferredMinimal && activeGroupId !== 'software';
 
-  useEffect(() => {
-    const syncView = () => setActiveGroupId(
-      /^\/software\/?$/.test(location.pathname) ? 'software' : 'all',
-    );
-    syncView();
-    window.addEventListener('popstate', syncView);
-    void load();
-    return () => window.removeEventListener('popstate', syncView);
-  }, [load, setActiveGroupId]);
-
-  const selectView = (view: typeof activeGroupId) => {
-    const path = view === 'software' ? '/software' : '/';
-    if (location.pathname !== path) history.pushState(null, '', path);
+  const selectView = (view: ActiveNavView) => {
+    const nextPath = view === 'software' ? '/software' : '/';
+    if (window.location.pathname !== nextPath) {
+      window.history.pushState(null, '', nextPath);
+      setPathname(nextPath);
+    }
     setActiveGroupId(view);
   };
 
@@ -58,17 +245,26 @@ export function App() {
     return sites.filter((s) => s.groupId === activeGroupId);
   }, [activeGroupId, sites]);
 
+  const hasIntranet = useMemo(() => sites.some((s) => Boolean(s.intranetUrl)), [sites]);
+  const effectiveNetworkMode = hasIntranet ? networkMode : 'public';
+
   const theme = settings.default_theme;
   const clockCfg = settings.clock_config;
   const searchCfg = settings.search_config;
   const profile = settings.site_profile;
+  const layoutMode = profile?.layout ?? 'navigation';
+  const customModules = useMemo(
+    () => (layoutMode === 'custom' ? parseCustomModules(profile?.modules) : null),
+    [layoutMode, profile?.modules],
+  );
 
   const handleOpenSite = (site: NavSite) => {
+    void activity('open', site.id).catch(() => {});
     const targetUrl =
-      networkMode === 'intranet' && site.intranetUrl ? site.intranetUrl : site.url;
+      effectiveNetworkMode === 'intranet' && site.intranetUrl ? site.intranetUrl : site.url;
 
     if (site.openMode === 'iframe') {
-      setIframeSite({ title: site.title, url: targetUrl });
+      setIframeSite({ id: site.id, title: site.title, url: targetUrl });
       return;
     }
     if (site.openMode === 'current') {
@@ -76,6 +272,20 @@ export function App() {
       return;
     }
     window.open(targetUrl, '_blank', 'noopener,noreferrer');
+  };
+
+  const handleReportBroken = (site: { id: number; title: string }) => {
+    if (reportedBrokenRef.current.has(site.id)) {
+      toast.info(`已反馈过「${site.title}」，感谢提醒`);
+      return;
+    }
+    reportedBrokenRef.current.add(site.id);
+    void activity('broken', site.id)
+      .then(() => toast.success(`已收到「${site.title}」的失效反馈，站长将在后台处理`))
+      .catch(() => {
+        reportedBrokenRef.current.delete(site.id);
+        toast.error('反馈提交失败，请稍后重试');
+      });
   };
 
   const wallpaper = (
@@ -86,30 +296,154 @@ export function App() {
     />
   );
 
-  if (slug) {
+  const footer =
+    (profile?.icp || profile?.footerNote) && (
+      <footer className="hidden pb-4 text-center text-xs text-zinc-300/75 sm:block">
+        <div className="flex items-center justify-center gap-3">
+          {profile.icp && (
+            <a
+              href="https://beian.miit.gov.cn/"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="transition-colors hover:text-white"
+            >
+              {profile.icp}
+            </a>
+          )}
+          {profile.footerNote && <span>{profile.footerNote}</span>}
+        </div>
+      </footer>
+    );
+
+  if (route.kind === 'not_found') {
     return (
       <div className="relative flex min-h-screen flex-col">
         {wallpaper}
-        {selected ? (
-          <SoftwareDetailPage app={selected} />
-        ) : (
-          <main className="m-auto space-y-5 p-8 text-center text-white" role="status">
-            <h1>{loading ? '正在加载软件…' : error ? '软件加载失败' : '软件不存在或已下架'}</h1>
-            {error && <button className="block w-full" onClick={() => void load()}>重新加载</button>}
-            <a className="inline-block text-emerald-300" href="/software">查看全部软件</a>
-          </main>
-        )}
+        <main className="m-auto flex max-w-sm flex-col items-center gap-4 px-6 text-center text-white">
+          <div className="portal-glass-panel w-full space-y-3 rounded-2xl p-8">
+            <p className="font-mono text-xs uppercase tracking-widest text-emerald-300">404</p>
+            <h1 className="text-lg font-semibold">页面不存在</h1>
+            <p className="text-xs text-zinc-300">你访问的地址未找到对应作品或软件。</p>
+            <div className="flex justify-center gap-3 pt-2">
+              <button
+                type="button"
+                onClick={() => navigate('/')}
+                className="rounded-lg bg-emerald-500 px-4 py-2 text-xs font-medium text-zinc-950 hover:bg-emerald-400"
+              >
+                返回首页
+              </button>
+              <button
+                type="button"
+                onClick={() => navigate('/software')}
+                className="rounded-lg bg-white/10 px-4 py-2 text-xs font-medium text-white hover:bg-white/20"
+              >
+                软件下载
+              </button>
+            </div>
+          </div>
+        </main>
+        {footer}
         <Toaster position="bottom-right" theme="dark" richColors />
       </div>
     );
   }
+
+  if (route.kind === 'software_detail') {
+    return (
+      <div className="relative flex min-h-screen flex-col">
+        {wallpaper}
+        <div className="flex-1">
+          {detailApp ? (
+            <Suspense fallback={<p className="py-24 text-center text-sm text-white">加载详情…</p>}>
+              <SoftwareDetailPage
+                app={detailApp}
+                profile={profile}
+                onBack={() => navigate('/software')}
+              />
+            </Suspense>
+          ) : (
+            <main className="mx-auto flex max-w-md flex-col items-center justify-center px-6 py-28 text-center text-white" role="status">
+              <div className="portal-glass-panel w-full space-y-4 rounded-2xl p-8">
+                <h1 className="text-base font-semibold">
+                  {detailBusy
+                    ? '正在加载软件…'
+                    : detailError
+                      ? '软件加载失败'
+                      : '软件不存在或已下架'}
+                </h1>
+                <div className="flex items-center justify-center gap-3">
+                  {detailError && (
+                    <button
+                      type="button"
+                      onClick={() => setRetryDetail((n) => n + 1)}
+                      className="rounded-lg bg-emerald-500 px-4 py-2 text-xs font-medium text-zinc-950 hover:bg-emerald-400"
+                    >
+                      重新加载
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => navigate('/software')}
+                    className="rounded-lg bg-white/10 px-4 py-2 text-xs font-medium text-emerald-300 hover:bg-white/20"
+                  >
+                    查看全部软件
+                  </button>
+                </div>
+              </div>
+            </main>
+          )}
+        </div>
+        {footer}
+        <Toaster position="bottom-right" theme="dark" richColors />
+      </div>
+    );
+  }
+
+  const introBlock = (profile?.intro || (layoutMode === 'portfolio' && profile?.subtitle)) && (
+    <section className="portal-glass mx-auto mb-8 w-full max-w-5xl rounded-2xl px-6 py-5 text-left">
+      <h1 className="text-lg font-semibold text-white">{profile.title}</h1>
+      {profile.subtitle && <p className="mt-1 text-xs text-emerald-200/90">{profile.subtitle}</p>}
+      {profile.intro && (
+        <p className="mt-2 whitespace-pre-line text-sm leading-relaxed text-zinc-200">
+          {profile.intro}
+        </p>
+      )}
+    </section>
+  );
+
+  const sitesBlock = (
+    <SiteGrid
+      loading={loading}
+      error={error}
+      showFeatured={activeGroupId === 'all'}
+      sites={visibleSites}
+      columns={theme?.columns ?? 6}
+      iconSize={theme?.iconSize ?? 58}
+      iconRadius={theme?.iconRadius ?? 16}
+      networkMode={effectiveNetworkMode}
+      onOpenSite={handleOpenSite}
+      onReportBroken={handleReportBroken}
+      onRetry={() => void load()}
+    />
+  );
+
+  const softwareBlock = (
+    <SoftwareGrid
+      error={softwareError}
+      onRetry={() => setRetryList((n) => n + 1)}
+      loading={softwareBusy}
+      software={softwareList}
+      onSelectApp={(slug) => navigate(`/software/${encodeURIComponent(slug)}`)}
+    />
+  );
 
   return (
     <div className="relative flex min-h-screen flex-col">
       {wallpaper}
       <TopBarActions
         softwareActive={activeGroupId === 'software' && !minimalMode}
-        softwareCount={software.length}
+        softwareCount={softwareList.length}
+        hasIntranet={hasIntranet}
         onToggleSoftware={() => {
           selectView(activeGroupId === 'software' ? 'all' : 'software');
         }}
@@ -119,7 +453,7 @@ export function App() {
       {!minimalMode && (
         <SideNav
           groups={groups}
-          softwareCount={software.length}
+          softwareCount={softwareList.length}
           activeGroupId={activeGroupId}
           autoHide={theme?.sidebarAutoHide ?? true}
           onSelect={selectView}
@@ -150,60 +484,49 @@ export function App() {
         <div className="mt-6 w-full">
           <SearchBar
             sites={sites}
-            software={software}
+            software={softwareList}
             defaultEngineId={searchCfg?.defaultEngine ?? 'bing'}
             enableSuggest={searchCfg?.enableSuggest ?? true}
             enableLocalFilter={searchCfg?.enableLocalFilter ?? true}
             openInNewTab={searchCfg?.openInNewTab ?? true}
             onOpenSite={handleOpenSite}
-            onSelectSoftware={(app) => location.assign(`/software/${encodeURIComponent(app.slug)}`)}
+            onSelectSoftware={(app) => navigate(`/software/${encodeURIComponent(app.slug)}`)}
           />
         </div>
 
         {!minimalMode && (
           <section aria-label="作品与资源导航" className="mt-10 w-full">
             {activeGroupId === 'software' ? (
-              <SoftwareGrid
-                error={error}
-                onRetry={() => void load()}
-                loading={loading}
-                software={software}
-              />
+              softwareBlock
+            ) : activeGroupId === 'all' && customModules ? (
+              <div className="space-y-10">
+                {customModules.map((mod) => (
+                  <div key={mod}>
+                    {mod === 'intro' && introBlock}
+                    {mod === 'sites' && sitesBlock}
+                    {mod === 'software' && (
+                      <div className="mx-auto max-w-5xl">
+                        <h2 className="mb-5 flex items-center gap-2 text-sm font-semibold text-white">
+                          <span className="h-4 w-1 rounded-full bg-emerald-300" />
+                          软件下载
+                        </h2>
+                        {softwareBlock}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
             ) : (
-              <SiteGrid
-                loading={loading}
-                error={error}
-                showFeatured={activeGroupId === 'all'}
-                sites={visibleSites}
-                columns={theme?.columns ?? 6}
-                iconSize={theme?.iconSize ?? 58}
-                iconRadius={theme?.iconRadius ?? 16}
-                networkMode={networkMode}
-                onOpenSite={handleOpenSite}
-                onRetry={() => void load()}
-              />
+              <>
+                {activeGroupId === 'all' && layoutMode === 'portfolio' && introBlock}
+                {sitesBlock}
+              </>
             )}
           </section>
         )}
       </main>
 
-      {(profile?.icp || profile?.footerNote) && (
-        <footer className="hidden pb-4 text-center text-xs text-zinc-300/75 sm:block">
-          <div className="flex items-center justify-center gap-3">
-            {profile.icp && (
-              <a
-                href="https://beian.miit.gov.cn/"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="transition-colors hover:text-white"
-              >
-                {profile.icp}
-              </a>
-            )}
-            {profile.footerNote && <span>{profile.footerNote}</span>}
-          </div>
-        </footer>
-      )}
+      {footer}
 
       <GuestPrefsModal open={prefsOpen} settings={settings} onClose={() => setPrefsOpen(false)} />
 
@@ -211,6 +534,7 @@ export function App() {
         <IframePreviewModal
           title={iframeSite.title}
           url={iframeSite.url}
+          onReportBroken={() => handleReportBroken(iframeSite)}
           onClose={() => setIframeSite(null)}
         />
       )}

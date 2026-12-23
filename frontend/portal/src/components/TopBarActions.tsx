@@ -5,6 +5,7 @@ import { useLocalPrefStore } from '@/stores/useLocalPrefStore';
 interface TopBarActionsProps {
   softwareActive: boolean;
   softwareCount: number;
+  hasIntranet: boolean;
   onToggleSoftware: () => void;
   onOpenPrefs: () => void;
 }
@@ -12,6 +13,7 @@ interface TopBarActionsProps {
 export function TopBarActions({
   softwareActive,
   softwareCount,
+  hasIntranet,
   onToggleSoftware,
   onOpenPrefs,
 }: TopBarActionsProps) {
@@ -41,22 +43,27 @@ export function TopBarActions({
           </span>
         )}
       </button>
-      <button
-        type="button"
-        onClick={() => {
-          const next = toggleNetworkMode();
-          toast.success(next === 'intranet' ? '已切换为内网优先' : '已切换为外网优先');
-        }}
-        aria-label={networkMode === 'intranet' ? '当前内网优先，点击切回外网' : '当前外网优先，点击切换内网'}
-        title={networkMode === 'intranet' ? '内网优先（点击切换）' : '外网优先（点击切换）'}
-        className={`portal-glass inline-flex size-9 items-center justify-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 ${
-          networkMode === 'intranet'
-            ? 'border-sky-400/60 bg-sky-500/25 text-sky-200'
-            : 'text-white hover:bg-white/25'
-        }`}
-      >
-        {networkMode === 'intranet' ? <Network className="size-4" /> : <Globe className="size-4" />}
-      </button>
+
+      {hasIntranet && (
+        <button
+          type="button"
+          onClick={() => {
+            const next = toggleNetworkMode();
+            toast.success(next === 'intranet' ? '已切换为内网优先' : '已切换为外网优先');
+          }}
+          aria-label={
+            networkMode === 'intranet' ? '当前内网优先，点击切回外网' : '当前外网优先，点击切换内网'
+          }
+          title={networkMode === 'intranet' ? '内网优先（点击切换）' : '外网优先（点击切换）'}
+          className={`portal-glass inline-flex size-9 items-center justify-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 ${
+            networkMode === 'intranet'
+              ? 'border-sky-400/60 bg-sky-500/25 text-sky-200'
+              : 'text-white hover:bg-white/25'
+          }`}
+        >
+          {networkMode === 'intranet' ? <Network className="size-4" /> : <Globe className="size-4" />}
+        </button>
+      )}
 
       <button
         type="button"
@@ -87,7 +94,7 @@ export function TopBarActions({
 
       <a
         href="/admin/"
-        aria-label="进入 Shadcn Admin 后台管理"
+        aria-label="进入后台管理"
         title="后台管理"
         className="portal-glass inline-flex size-9 items-center justify-center rounded-full text-white transition-colors hover:bg-white/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
       >

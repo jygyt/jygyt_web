@@ -12,6 +12,7 @@ interface SiteGridProps {
   iconRadius: number;
   networkMode: 'public' | 'intranet';
   onOpenSite: (site: NavSite) => void;
+  onReportBroken?: (site: NavSite) => void;
   onRetry: () => void;
 }
 
@@ -25,6 +26,7 @@ export function SiteGrid({
   iconRadius,
   networkMode,
   onOpenSite,
+  onReportBroken,
   onRetry,
 }: SiteGridProps) {
   if (loading) {
@@ -76,14 +78,31 @@ export function SiteGrid({
   if (showFeatured && sites.some((site) => site.isFeatured)) {
     const featured = sites.filter((site) => site.isFeatured);
     const others = sites.filter((site) => !site.isFeatured);
-    const gridProps = { loading, error, columns, iconSize, iconRadius, networkMode, onOpenSite, onRetry };
+    const gridProps = {
+      loading,
+      error,
+      columns,
+      iconSize,
+      iconRadius,
+      networkMode,
+      onOpenSite,
+      onReportBroken,
+      onRetry,
+    };
+    const featuredSpan = featured.reduce(
+      (sum, item) => sum + (item.cardSize === '1x1' ? 1 : 2),
+      0,
+    );
+    const featuredCols = featuredSpan <= 4 ? Math.min(columns, 4) : columns;
+
     return (
       <div className="mx-auto max-w-5xl space-y-9">
         <section>
           <h2 className="mb-5 flex items-center gap-2 text-sm font-semibold text-white">
-            <span className="h-4 w-1 rounded-full bg-emerald-300" />精选作品
+            <span className="h-4 w-1 rounded-full bg-emerald-300" />
+            精选作品
           </h2>
-          <SiteGrid {...gridProps} sites={featured} />
+          <SiteGrid {...gridProps} columns={featuredCols} sites={featured} />
         </section>
         {others.length > 0 && (
           <section className="border-t border-white/15 pt-6">
@@ -102,11 +121,13 @@ export function SiteGrid({
         ? 'lg:grid-cols-7'
         : columns === 5
           ? 'lg:grid-cols-5'
-          : 'lg:grid-cols-6';
+          : columns <= 4
+            ? 'lg:grid-cols-4'
+            : 'lg:grid-cols-6';
 
   return (
     <div
-      className={`mx-auto grid w-full max-w-5xl grid-cols-2 gap-x-5 gap-y-4 sm:grid-cols-4 ${desktopCols}`}
+      className={`mx-auto grid w-full max-w-5xl grid-flow-dense grid-cols-2 gap-x-5 gap-y-4 sm:grid-cols-4 ${desktopCols}`}
     >
       {sites.map((site) => (
         <SiteCard
@@ -116,6 +137,7 @@ export function SiteGrid({
           iconRadius={iconRadius}
           networkMode={networkMode}
           onOpen={onOpenSite}
+          onReportBroken={onReportBroken}
         />
       ))}
     </div>

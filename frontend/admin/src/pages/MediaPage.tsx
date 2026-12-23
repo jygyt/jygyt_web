@@ -63,6 +63,7 @@ export function MediaPage() {
   });
 
   const orphanCount = items.filter((i) => !i.inUse).length;
+  const cleanupCount = items.filter((i) => i.canBatchCleanup).length;
 
   return (
     <div className="space-y-6">
@@ -70,7 +71,9 @@ export function MediaPage() {
         <div>
           <h1 className="text-2xl font-semibold tracking-tight leading-tight">素材库</h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            管理本地缓存的站点图标与壁纸文件，所有图片均由 Nginx 直接提供长期强缓存。
+            共 {items.length} 个文件，占用 {formatBytes(items.reduce((n, i) => n + i.sizeBytes, 0))}，
+            其中安装包 {formatBytes(items.filter((i) => i.category === 'releases').reduce((n, i) => n + i.sizeBytes, 0))}；
+            未引用 {orphanCount} 个（超过 24 小时可批量清理 {cleanupCount} 个）。
           </p>
         </div>
 
@@ -101,11 +104,11 @@ export function MediaPage() {
           <Button
             variant="outline"
             size="sm"
-            disabled={orphanCount === 0 || cleanupMut.isPending}
+            disabled={cleanupCount === 0 || cleanupMut.isPending}
             onClick={() => cleanupMut.mutate()}
           >
             <Trash2 className="size-3.5" />
-            清理未引用 ({orphanCount})
+            清理未引用 ({cleanupCount})
           </Button>
           <Button variant="outline" size="sm" onClick={() => iconInputRef.current?.click()}>
             <Upload className="size-3.5" />
@@ -146,7 +149,7 @@ export function MediaPage() {
               className="group overflow-hidden rounded-lg border border-border bg-card transition-shadow hover:shadow-md"
             >
               <div className="relative flex h-32 items-center justify-center bg-muted/50 p-3">
-                <img
+                {item.category === 'releases' ? <span className="text-sm text-muted-foreground">软件安装包</span> : <img
                   src={item.path}
                   alt={item.filename}
                   loading="lazy"
@@ -155,7 +158,7 @@ export function MediaPage() {
                       ? 'h-full w-full rounded object-cover'
                       : 'size-14 rounded-xl object-contain'
                   }
-                />
+                />}
                 <div className="absolute left-2 top-2">
                   {item.inUse ? (
                     <ToneBadge tone="success">

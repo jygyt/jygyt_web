@@ -108,7 +108,13 @@ def restore(stage):
 @contextmanager
 def maintenance():
     lock = DATA / ".backup-lock"
-    lock.mkdir()
+    try:
+        lock.mkdir()
+    except FileExistsError as exc:
+        raise RuntimeError(
+            f"Backup lock already exists at {lock}. "
+            "Wait for the active backup/restore to finish, or remove this directory manually if an earlier run crashed."
+        ) from exc
     try:
         running = compose("ps", "--services", "--status", "running",
                           capture_output=True, text=True).stdout.splitlines()

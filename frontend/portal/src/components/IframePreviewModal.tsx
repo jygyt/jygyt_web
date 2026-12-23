@@ -1,13 +1,19 @@
 import { useEffect } from 'react';
-import { ExternalLink, X } from 'lucide-react';
+import { ExternalLink, Flag, X } from 'lucide-react';
 
 interface IframePreviewModalProps {
   title: string;
   url: string;
+  onReportBroken?: () => void;
   onClose: () => void;
 }
 
-export function IframePreviewModal({ title, url, onClose }: IframePreviewModalProps) {
+export function IframePreviewModal({
+  title,
+  url,
+  onReportBroken,
+  onClose,
+}: IframePreviewModalProps) {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
@@ -28,6 +34,18 @@ export function IframePreviewModal({ title, url, onClose }: IframePreviewModalPr
         <div className="flex items-center justify-between border-b border-white/10 px-4 py-2.5">
           <span className="truncate text-sm font-medium text-white">{title}</span>
           <div className="flex items-center gap-1.5">
+            {onReportBroken && (
+              <button
+                type="button"
+                onClick={onReportBroken}
+                aria-label="反馈链接无法打开"
+                title="反馈链接无法打开"
+                className="inline-flex h-7 items-center gap-1 rounded-lg px-2 text-xs text-zinc-300 hover:bg-white/10 hover:text-amber-300"
+              >
+                <Flag className="size-3.5" />
+                <span className="hidden sm:inline">反馈失效</span>
+              </button>
+            )}
             <a
               href={url}
               target="_blank"
@@ -48,7 +66,13 @@ export function IframePreviewModal({ title, url, onClose }: IframePreviewModalPr
             </button>
           </div>
         </div>
-        <iframe src={url} title={title} className="h-full w-full flex-1 bg-white" />
+        <iframe
+          src={url}
+          title={title}
+          sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
+          referrerPolicy="no-referrer"
+          className="h-full w-full flex-1 bg-white"
+        />
       </div>
     </div>
   );

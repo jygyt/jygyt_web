@@ -2,13 +2,14 @@ import { useEffect, useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { Loader2, Upload } from 'lucide-react';
+import { Loader2, Upload, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/controls';
 import { Dialog, DialogDescription, DialogTitle, SheetContent } from '@/components/ui/dialog';
 import { Input, Textarea } from '@/components/ui/input';
 import { adminApi, type SoftwareApp } from '@/lib/api';
+import { LUCIDE_ICON_NAMES, resolveLucideIcon } from '@/lib/icons';
 
 const appSchema = z.object({
   name: z.string().trim().min(1, '请输入软件名称'),
@@ -20,6 +21,10 @@ const appSchema = z.object({
   iconBg: z.string().default('#059669'),
   homepageUrl: z.string().default(''),
   repoUrl: z.string().default(''),
+  screenshots: z.string().default(''),
+  instructions: z.string().default(''),
+  requirements: z.string().default(''),
+  faq: z.string().default(''),
   tagsText: z.string().default(''),
   isFeatured: z.boolean().default(false),
   isVisible: z.boolean().default(true),
@@ -36,7 +41,10 @@ interface SoftwareAppSheetProps {
 
 export function SoftwareAppSheet({ open, app, onOpenChange, onSaved }: SoftwareAppSheetProps) {
   const fileRef = useRef<HTMLInputElement>(null);
+  const shotFileRef = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(false);
+  const [uploadingShot, setUploadingShot] = useState(false);
+  const [legacySlugs, setLegacySlugs] = useState<string[]>([]);
 
   const form = useForm<AppFormValues>({
     resolver: zodResolver(appSchema),
@@ -50,6 +58,10 @@ export function SoftwareAppSheet({ open, app, onOpenChange, onSaved }: SoftwareA
       iconBg: '#059669',
       homepageUrl: '',
       repoUrl: '',
+      screenshots: '',
+      instructions: '',
+      requirements: '',
+      faq: '',
       tagsText: '',
       isFeatured: false,
       isVisible: true,
@@ -69,11 +81,20 @@ export function SoftwareAppSheet({ open, app, onOpenChange, onSaved }: SoftwareA
         iconBg: app.iconBg || '#059669',
         homepageUrl: app.homepageUrl ?? '',
         repoUrl: app.repoUrl ?? '',
+        screenshots: app.showcase?.screenshots?.join('\n') ?? '',
+        instructions: app.showcase?.instructions ?? '',
+        requirements: app.showcase?.requirements ?? '',
+        faq: app.showcase?.faq ?? '',
         tagsText: Array.isArray(app.tags) ? app.tags.join(', ') : '',
         isFeatured: app.isFeatured,
         isVisible: app.isVisible,
       });
+      void adminApi
+        .listSoftwareLinks(app.id)
+        .then((links) => setLegacySlugs(links.filter((s) => s !== app.slug)))
+        .catch(() => setLegacySlugs([]));
     } else {
+      setLegacySlugs([]);
       form.reset({
         name: '',
         slug: '',
@@ -84,6 +105,10 @@ export function SoftwareAppSheet({ open, app, onOpenChange, onSaved }: SoftwareA
         iconBg: '#059669',
         homepageUrl: '',
         repoUrl: '',
+        screenshots: '',
+        instructions: '',
+        requirements: '',
+        faq: '',
         tagsText: '',
         isFeatured: false,
         isVisible: true,
@@ -105,13 +130,52 @@ export function SoftwareAppSheet({ open, app, onOpenChange, onSaved }: SoftwareA
     }
   };
 
+  const handleUploadScreenshot = async (file: File) => {
+    setUploadingShot(true);
+    try {
+      const res = await adminApi.uploadFile('screenshot', file);
+      const current = form.getValues('screenshots').trim();
+      form.setValue('screenshots', current ? `${current}\n${res.path}` : res.path);
+      toast.success('截图已上传并加入列表');
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : '截图上传失败');
+    } finally {
+      setUploadingShot(false);
+    }
+  };
+
+  const handleReleaseLegacySlug = async (slugToRemove: string) => {
+    if (!app) return;
+    try {
+      await adminApi.deleteSoftwareLink(app.id, slugToRemove);
+      setLegacySlugs((prev) => prev.filter((s) => s !== slugToRemove));
+      toast.success(`已释放历史标识「${slugToRemove}」`);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : '释放失败');
+    }
+  };
+
   const onSubmit = async (values: AppFormValues) => {
     const tags = values.tagsText
       .split(/[,，]/)
       .map((s) => s.trim())
       .filter(Boolean);
 
+    const screenshots = values.screenshots
+      .split('\n')
+      .map((v) => v.trim())
+      .filter(Boolean);
+    if (screenshots.some((src) => !/^(https?:\/\/|\/uploads\/)/i.test(src))) {
+      toast.error('截图请使用完整的 HTTP(S) 地址或 /uploads/ 路径');
+      return;
+    }
     const payload = {
+      showcase: {
+        screenshots,
+        requirements: values.requirements,
+        instructions: values.instructions,
+        faq: values.faq,
+      },
       name: values.name,
       slug: values.slug || undefined,
       summary: values.summary,
@@ -172,9 +236,39 @@ export function SoftwareAppSheet({ open, app, onOpenChange, onSaved }: SoftwareA
               </div>
             </div>
 
+            {legacySlugs.length > 0 && (
+              <div className="rounded-md border border-border bg-muted/30 p-3">
+                <p className="text-xs font-medium text-muted-foreground">
+                  已保留的历史分享链接（访问旧地址会自动跳转至当前标识）
+                </p>
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {legacySlugs.map((oldSlug) => (
+                    <span
+                      key={oldSlug}
+                      className="inline-flex items-center gap-1 rounded-full bg-card px-2.5 py-0.5 font-mono text-[11px] ring-1 ring-border"
+                    >
+                      /software/{oldSlug}
+                      <button
+                        type="button"
+                        onClick={() => void handleReleaseLegacySlug(oldSlug)}
+                        aria-label={`释放历史标识 ${oldSlug}`}
+                        title="释放该历史标识"
+                        className="rounded-full p-0.5 text-muted-foreground hover:text-destructive"
+                      >
+                        <X className="size-3" />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+
             <div className="space-y-1.5">
               <label className="text-xs font-medium text-muted-foreground">一句话亮点</label>
-              <Input placeholder="面向效率用户的轻量桌面工具，开箱即用" {...form.register('summary')} />
+              <Input
+                placeholder="面向效率用户的轻量桌面工具，开箱即用"
+                {...form.register('summary')}
+              />
             </div>
 
             <div className="space-y-1.5">
@@ -185,6 +279,54 @@ export function SoftwareAppSheet({ open, app, onOpenChange, onSaved }: SoftwareA
                 {...form.register('description')}
               />
             </div>
+
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-xs font-medium text-muted-foreground">
+                  截图地址（每行一个，支持上传或外链）
+                </label>
+                <input
+                  ref={shotFileRef}
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (file) void handleUploadScreenshot(file);
+                    e.target.value = '';
+                  }}
+                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={uploadingShot}
+                  onClick={() => shotFileRef.current?.click()}
+                  className="h-7 px-2 text-xs"
+                >
+                  <Upload className="size-3" />
+                  {uploadingShot ? '上传中...' : '上传截图'}
+                </Button>
+              </div>
+              <Textarea
+                rows={2}
+                placeholder="/uploads/wallpapers/..."
+                {...form.register('screenshots')}
+              />
+            </div>
+
+            {(
+              [
+                ['requirements', '系统要求'],
+                ['instructions', '使用说明'],
+                ['faq', '常见问题'],
+              ] as const
+            ).map(([field, label]) => (
+              <div key={field} className="space-y-1.5">
+                <label className="text-xs font-medium text-muted-foreground">{label}</label>
+                <Textarea rows={2} {...form.register(field)} />
+              </div>
+            ))}
 
             <div className="space-y-1.5">
               <label className="text-xs font-medium text-muted-foreground">标签（逗号分隔）</label>
@@ -230,38 +372,63 @@ export function SoftwareAppSheet({ open, app, onOpenChange, onSaved }: SoftwareA
                   {iconType === 'image'
                     ? '图标路径'
                     : iconType === 'lucide'
-                      ? 'Lucide 图标名（如 Package、Cpu、Terminal、Rocket）'
+                      ? '选择 Lucide 图标'
                       : '图标文字（1~2 字）'}
                 </label>
-                <div className="flex items-center gap-2">
-                  <Input {...form.register('iconValue')} />
-                  {iconType === 'image' && (
-                    <>
-                      <input
-                        ref={fileRef}
-                        type="file"
-                        accept="image/*"
-                        className="hidden"
-                        onChange={(e) => {
-                          const file = e.target.files?.[0];
-                          if (file) void handleUploadIcon(file);
-                          e.target.value = '';
-                        }}
-                      />
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        disabled={uploading}
-                        onClick={() => fileRef.current?.click()}
-                        className="h-9 shrink-0"
-                      >
-                        <Upload className="size-3.5" />
-                        上传
-                      </Button>
-                    </>
-                  )}
-                </div>
+                {iconType === 'lucide' ? (
+                  <div className="grid grid-cols-4 gap-1.5 sm:grid-cols-6">
+                    {LUCIDE_ICON_NAMES.map((ic) => {
+                      const Ic = resolveLucideIcon(ic);
+                      const active = iconValue === ic;
+                      return (
+                        <button
+                          key={ic}
+                          type="button"
+                          onClick={() => form.setValue('iconValue', ic)}
+                          title={ic}
+                          className={`flex flex-col items-center gap-1 rounded-md border px-2 py-2 text-[10px] transition-colors ${
+                            active
+                              ? 'border-primary bg-primary/10 font-medium text-primary'
+                              : 'border-border text-muted-foreground hover:bg-muted hover:text-foreground'
+                          }`}
+                        >
+                          <Ic className="size-4" />
+                          <span className="w-full truncate text-center">{ic}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-2">
+                    <Input {...form.register('iconValue')} />
+                    {iconType === 'image' && (
+                      <>
+                        <input
+                          ref={fileRef}
+                          type="file"
+                          accept="image/*"
+                          className="hidden"
+                          onChange={(e) => {
+                            const file = e.target.files?.[0];
+                            if (file) void handleUploadIcon(file);
+                            e.target.value = '';
+                          }}
+                        />
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={uploading}
+                          onClick={() => fileRef.current?.click()}
+                          className="h-9 shrink-0"
+                        >
+                          <Upload className="size-3.5" />
+                          上传
+                        </Button>
+                      </>
+                    )}
+                  </div>
+                )}
                 {iconType === 'image' && iconValue && (
                   <img
                     src={iconValue}

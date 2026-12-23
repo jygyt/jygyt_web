@@ -9,6 +9,7 @@ import { Switch } from '@/components/ui/controls';
 import { Dialog, DialogDescription, DialogTitle, SheetContent } from '@/components/ui/dialog';
 import { Input, Textarea } from '@/components/ui/input';
 import { adminApi, type AdminGroupItem, type NavSite } from '@/lib/api';
+import { LUCIDE_ICON_NAMES, resolveLucideIcon } from '@/lib/icons';
 
 const siteSchema = z.object({
   groupId: z.coerce.number().min(1, '请选择所属分类'),
@@ -236,6 +237,12 @@ export function SiteSheet({ open, site, groups, onOpenChange, onSaved }: SiteShe
                 )}
               </div>
 
+              {groups.length === 0 && (
+                <div className="rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-600 dark:text-amber-300">
+                  当前还没有任何分类，请先在「分类管理」中创建一个分类后再添加站点。
+                </div>
+              )}
+
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1.5">
                   <label className="text-xs font-medium text-muted-foreground">标题 *</label>
@@ -325,38 +332,66 @@ export function SiteSheet({ open, site, groups, onOpenChange, onSaved }: SiteShe
                   {iconType === 'image'
                     ? '图标地址（支持本地上传或外链）'
                     : iconType === 'lucide'
-                      ? 'Lucide 图标名（如 Compass、Code2、Rocket）'
+                      ? '选择 Lucide 图标'
                       : '文字内容（1~2 字）'}
                 </label>
-                <div className="flex items-center gap-2">
-                  <Input {...form.register('iconValue')} placeholder={iconType === 'image' ? '/uploads/icons/...' : ''} />
-                  {iconType === 'image' && (
-                    <>
-                      <input
-                        ref={fileRef}
-                        type="file"
-                        accept="image/*"
-                        className="hidden"
-                        onChange={(e) => {
-                          const file = e.target.files?.[0];
-                          if (file) void handleUploadIcon(file);
-                          e.target.value = '';
-                        }}
-                      />
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        disabled={uploading}
-                        onClick={() => fileRef.current?.click()}
-                        className="h-9 shrink-0"
-                      >
-                        <Upload className="size-3.5" />
-                        上传
-                      </Button>
-                    </>
-                  )}
-                </div>
+                {iconType === 'lucide' ? (
+                  <div className="grid grid-cols-4 gap-1.5 sm:grid-cols-6">
+                    {LUCIDE_ICON_NAMES.map((ic) => {
+                      const Ic = resolveLucideIcon(ic);
+                      const active = iconValue === ic;
+                      return (
+                        <button
+                          key={ic}
+                          type="button"
+                          onClick={() => form.setValue('iconValue', ic)}
+                          title={ic}
+                          className={`flex flex-col items-center gap-1 rounded-md border px-2 py-2 text-[10px] transition-colors ${
+                            active
+                              ? 'border-primary bg-primary/10 font-medium text-primary'
+                              : 'border-border text-muted-foreground hover:bg-muted hover:text-foreground'
+                          }`}
+                        >
+                          <Ic className="size-4" />
+                          <span className="w-full truncate text-center">{ic}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-2">
+                    <Input
+                      {...form.register('iconValue')}
+                      placeholder={iconType === 'image' ? '/uploads/icons/...' : ''}
+                    />
+                    {iconType === 'image' && (
+                      <>
+                        <input
+                          ref={fileRef}
+                          type="file"
+                          accept="image/*"
+                          className="hidden"
+                          onChange={(e) => {
+                            const file = e.target.files?.[0];
+                            if (file) void handleUploadIcon(file);
+                            e.target.value = '';
+                          }}
+                        />
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={uploading}
+                          onClick={() => fileRef.current?.click()}
+                          className="h-9 shrink-0"
+                        >
+                          <Upload className="size-3.5" />
+                          上传
+                        </Button>
+                      </>
+                    )}
+                  </div>
+                )}
                 {iconType === 'image' && iconValue && (
                   <div className="mt-2 flex items-center gap-2">
                     <img
@@ -390,6 +425,12 @@ export function SiteSheet({ open, site, groups, onOpenChange, onSaved }: SiteShe
               <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
                 扩展链接与状态
               </p>
+
+              {groups.length === 0 && (
+                <div className="rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-600 dark:text-amber-300">
+                  当前还没有任何分类，请先在「分类管理」中创建一个分类后再添加站点。
+                </div>
+              )}
 
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1.5">
@@ -432,7 +473,7 @@ export function SiteSheet({ open, site, groups, onOpenChange, onSaved }: SiteShe
             <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
               取消
             </Button>
-            <Button type="submit" disabled={form.formState.isSubmitting}>
+            <Button type="submit" disabled={form.formState.isSubmitting || groups.length === 0}>
               {form.formState.isSubmitting && <Loader2 className="size-4 animate-spin" />}
               {site ? '保存修改' : '确认创建'}
             </Button>

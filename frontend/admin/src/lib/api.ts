@@ -11,15 +11,18 @@ export interface UserProfile {
   roles: string[];
 }
 
-export interface AdminGroupItem {
+export interface NavGroup {
   id: number;
   name: string;
   icon: string;
   sortOrder: number;
   isVisible: boolean;
-  siteCount: number;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface AdminGroupItem extends NavGroup {
+  siteCount: number;
 }
 
 export interface NavSite {
@@ -61,6 +64,7 @@ export interface DashboardStats {
   visibleSites: number;
   featuredSites: number;
   totalGroups: number;
+  totalSoftware?: number;
   healthUp: number;
   healthDown: number;
   healthUnknown: number;
@@ -74,12 +78,13 @@ export interface MediaFileItem {
   category: string;
   sizeBytes: number;
   inUse: boolean;
+  canBatchCleanup: boolean;
   modifiedAt: string | null;
 }
 
 export interface SessionInfo {
+  sessionId: string;
   tokenMasked: string;
-  token: string;
   isCurrent: boolean;
   timeoutSecs: number;
 }
@@ -110,6 +115,7 @@ export interface SoftwareRelease {
 }
 
 export interface SoftwareApp {
+  showcase?: { screenshots?: string[]; requirements?: string; instructions?: string; faq?: string };
   id: number;
   slug: string;
   name: string;
@@ -156,7 +162,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
   if (res.status === 401) {
     if (!window.location.pathname.endsWith('/login')) {
-      window.location.assign('/admin/login');
+      const current = `${window.location.pathname}${window.location.search}`;
+      window.location.assign(`/admin/login?redirect=${encodeURIComponent(current)}`);
     }
     throw new ApiError(401, 40101, '登录已过期，请重新登录');
   }
@@ -184,8 +191,7 @@ export const adminApi = {
   logout: () => request<boolean>('/api/auth/logout', { method: 'POST' }),
   me: async (): Promise<UserProfile | null> => {
     const res = await fetch('/api/auth/me', { credentials: 'include' });
-    if (res.status === 401) return null;
-    if (!res.ok) return null;
+    if (res.status === 401 || !res.ok) return null;
     const json = (await res.json()) as ApiResponse<UserProfile>;
     return json.code === 0 ? json.data : null;
   },
@@ -196,14 +202,20 @@ export const adminApi = {
     }),
 
   // Dashboard
+  activity: () =>
+    request<{
+      views: number[];
+      sites: { title: string; hits: number; kind: string }[];
+      downloads: { title: string; hits: number }[];
+    }>('/api/admin/activity'),
   getDashboardStats: () => request<DashboardStats>('/api/admin/dashboard/stats'),
 
   // Groups
   listGroups: () => request<AdminGroupItem[]>('/api/admin/groups'),
   createGroup: (body: { name: string; icon: string; isVisible: boolean }) =>
-    request<AdminGroupItem>('/api/admin/groups', { method: 'POST', body: JSON.stringify(body) }),
+    request<NavGroup>('/api/admin/groups', { method: 'POST', body: JSON.stringify(body) }),
   updateGroup: (id: number, body: { name: string; icon: string; isVisible: boolean }) =>
-    request<AdminGroupItem>(`/api/admin/groups/${id}`, {
+    request<NavGroup>(`/api/admin/groups/${id}`, {
       method: 'PUT',
       body: JSON.stringify(body),
     }),
@@ -244,7 +256,7 @@ export const adminApi = {
       method: 'POST',
       body: JSON.stringify({ url }),
     }),
-  uploadFile: (type: 'icon' | 'wallpaper', file: File) => {
+  uploadFile: (type: 'icon' | 'wallpaper' | 'screenshot', file: File) => {
     const fd = new FormData();
     fd.append('type', type);
     fd.append('file', file);
@@ -271,11 +283,18 @@ export const adminApi = {
   // Health & Sessions
   runHealthCheck: () => request<number>('/api/admin/health-check/run', { method: 'POST' }),
   listSessions: () => request<SessionInfo[]>('/api/admin/sessions'),
-  kickSession: (token: string) =>
-    request<boolean>(`/api/admin/sessions/${encodeURIComponent(token)}`, { method: 'DELETE' }),
+  kickSession: (sessionId: string) =>
+    request<boolean>(`/api/admin/sessions/${encodeURIComponent(sessionId)}`, {
+      method: 'DELETE',
+    }),
 
   // Software Apps & Releases
   listSoftware: () => request<SoftwareApp[]>('/api/admin/software'),
+  listSoftwareLinks: (appId: number) => request<string[]>(`/api/admin/software/${appId}/links`),
+  deleteSoftwareLink: (appId: number, slug: string) =>
+    request<boolean>(`/api/admin/software/${appId}/links/${encodeURIComponent(slug)}`, {
+      method: 'DELETE',
+    }),
   createSoftwareApp: (body: Record<string, unknown>) =>
     request<SoftwareApp>('/api/admin/software', { method: 'POST', body: JSON.stringify(body) }),
   updateSoftwareApp: (id: number, body: Record<string, unknown>) =>

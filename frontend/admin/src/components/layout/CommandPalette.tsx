@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { Command } from 'cmdk';
 import { useNavigate } from '@tanstack/react-router';
 import {
@@ -15,6 +16,7 @@ import {
   Sun,
 } from 'lucide-react';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
+import { adminApi } from '@/lib/api';
 import { useThemeStore } from '@/stores/useThemeStore';
 
 interface CommandPaletteProps {
@@ -26,6 +28,18 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
   const navigate = useNavigate();
   const { theme, toggleTheme } = useThemeStore();
   const [search, setSearch] = useState('');
+
+  const { data: sites = [] } = useQuery({
+    queryKey: ['admin-sites'],
+    queryFn: () => adminApi.listSites(),
+    enabled: open,
+  });
+
+  const { data: software = [] } = useQuery({
+    queryKey: ['admin-software'],
+    queryFn: adminApi.listSoftware,
+    enabled: open,
+  });
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -48,21 +62,21 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-lg overflow-hidden p-0">
         <DialogTitle className="sr-only">全局命令面板</DialogTitle>
-        <DialogDescription className="sr-only">搜索并快速跳转到后台任意页面或操作</DialogDescription>
+        <DialogDescription className="sr-only">搜索页面、站点、软件或快捷操作</DialogDescription>
         <Command className="bg-popover text-popover-foreground">
           <div className="flex items-center border-b border-border px-3">
             <Search className="mr-2 size-4 shrink-0 text-muted-foreground" />
             <Command.Input
               value={search}
               onValueChange={setSearch}
-              placeholder="输入页面名称或快捷指令..."
+              placeholder="搜索页面、作品站点、软件或快捷指令..."
               className="flex h-11 w-full bg-transparent text-sm outline-none placeholder:text-muted-foreground"
             />
           </div>
 
-          <Command.List className="max-h-72 overflow-y-auto p-1.5">
+          <Command.List className="max-h-80 overflow-y-auto p-1.5">
             <Command.Empty className="py-8 text-center text-xs text-muted-foreground">
-              未找到匹配的页面或命令
+              未找到匹配的页面、内容或命令
             </Command.Empty>
 
             <Command.Group
@@ -119,6 +133,50 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
                 <span>系统设置</span>
               </Command.Item>
             </Command.Group>
+
+            {sites.length > 0 && (
+              <Command.Group
+                heading="作品与资源"
+                className="mt-1 border-t border-border pt-1 [&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[10.5px] [&_[cmdk-group-heading]]:font-semibold [&_[cmdk-group-heading]]:uppercase [&_[cmdk-group-heading]]:tracking-wider [&_[cmdk-group-heading]]:text-muted-foreground"
+              >
+                {sites.slice(0, 30).map((site) => (
+                  <Command.Item
+                    key={`site-${site.id}`}
+                    value={`${site.title} ${site.url} ${site.description}`}
+                    onSelect={() => go('/sites')}
+                    className="flex cursor-pointer items-center justify-between gap-2 rounded-md px-2.5 py-2 text-sm aria-selected:bg-accent"
+                  >
+                    <span className="flex min-w-0 items-center gap-2">
+                      <Globe className="size-3.5 shrink-0 text-muted-foreground" />
+                      <span className="truncate">{site.title}</span>
+                    </span>
+                    <span className="truncate text-xs text-muted-foreground">{site.url}</span>
+                  </Command.Item>
+                ))}
+              </Command.Group>
+            )}
+
+            {software.length > 0 && (
+              <Command.Group
+                heading="软件发布"
+                className="mt-1 border-t border-border pt-1 [&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[10.5px] [&_[cmdk-group-heading]]:font-semibold [&_[cmdk-group-heading]]:uppercase [&_[cmdk-group-heading]]:tracking-wider [&_[cmdk-group-heading]]:text-muted-foreground"
+              >
+                {software.slice(0, 20).map((app) => (
+                  <Command.Item
+                    key={`sw-${app.id}`}
+                    value={`${app.name} ${app.slug} ${app.summary}`}
+                    onSelect={() => go('/software')}
+                    className="flex cursor-pointer items-center justify-between gap-2 rounded-md px-2.5 py-2 text-sm aria-selected:bg-accent"
+                  >
+                    <span className="flex min-w-0 items-center gap-2">
+                      <Package className="size-3.5 shrink-0 text-muted-foreground" />
+                      <span className="truncate">{app.name}</span>
+                    </span>
+                    <span className="font-mono text-xs text-muted-foreground">/{app.slug}</span>
+                  </Command.Item>
+                ))}
+              </Command.Group>
+            )}
 
             <Command.Group
               heading="快捷操作"

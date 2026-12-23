@@ -5,6 +5,7 @@ use serde_json::Value;
 use crate::state::AppState;
 
 const CACHE_TTL: Duration = Duration::from_secs(600);
+const MAX_CACHE_ENTRIES: usize = 500;
 
 pub async fn fetch_suggestions(state: &AppState, engine: &str, query: &str) -> Vec<String> {
     let q = query.trim();
@@ -31,8 +32,19 @@ pub async fn fetch_suggestions(state: &AppState, engine: &str, query: &str) -> V
 
     {
         let mut cache = state.suggest_cache.write().await;
-        if cache.len() > 500 {
+        if cache.len() >= MAX_CACHE_ENTRIES {
             cache.retain(|_, (ts, _)| ts.elapsed() < CACHE_TTL);
+            while cache.len() >= MAX_CACHE_ENTRIES {
+                if let Some(oldest_key) = cache
+                    .iter()
+                    .min_by_key(|(_, (ts, _))| *ts)
+                    .map(|(k, _)| k.clone())
+                {
+                    cache.remove(&oldest_key);
+                } else {
+                    break;
+                }
+            }
         }
         cache.insert(cache_key, (Instant::now(), items.clone()));
     }

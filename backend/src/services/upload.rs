@@ -9,6 +9,7 @@ use uuid::Uuid;
 
 use crate::error::{AppError, AppResult};
 use crate::services::meta_fetcher::detect_safe_image_ext;
+use crate::services::snapshot::begin_change;
 
 const MAX_ICON_UPLOAD: usize = 1024 * 1024;
 const MAX_WALLPAPER_UPLOAD: usize = 8 * 1024 * 1024;
@@ -21,6 +22,7 @@ pub struct MediaFileItem {
     pub category: String,
     pub size_bytes: u64,
     pub in_use: bool,
+    pub can_batch_cleanup: bool,
     pub modified_at: Option<DateTime<Utc>>,
 }
 
@@ -31,7 +33,7 @@ pub async fn save_uploaded_media(
     bytes: &[u8],
 ) -> AppResult<String> {
     let (subdir, max_size) = match category {
-        "wallpaper" => ("wallpapers", MAX_WALLPAPER_UPLOAD),
+        "wallpaper" | "screenshot" => ("wallpapers", MAX_WALLPAPER_UPLOAD),
         _ => ("icons", MAX_ICON_UPLOAD),
     };
 
@@ -66,7 +68,7 @@ pub async fn list_media_files(pool: &PgPool, upload_dir: &Path) -> AppResult<Vec
     let referenced = collect_referenced_paths(pool).await?;
     let mut items = Vec::new();
 
-    for subdir in ["icons", "wallpapers"] {
+    for subdir in ["icons", "wallpapers", "releases"] {
         let dir = upload_dir.join(subdir);
         let Ok(mut rd) = fs::read_dir(&dir).await else {
             continue;
@@ -85,8 +87,15 @@ pub async fn list_media_files(pool: &PgPool, upload_dir: &Path) -> AppResult<Vec
             }
             let path = format!("/uploads/{subdir}/{file_name}");
             let modified_at = meta.modified().ok().map(DateTime::<Utc>::from);
+            let in_use = referenced.contains(&path);
+            let old = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.elapsed().ok())
+                .is_some_and(|age| age.as_secs() >= 86400);
             items.push(MediaFileItem {
-                in_use: referenced.contains(&path),
+                in_use,
+                can_batch_cleanup: !in_use && old,
                 path,
                 filename: file_name,
                 category: subdir.to_string(),
@@ -110,6 +119,8 @@ pub async fn delete_media_file(
         ("icons", name)
     } else if let Some(name) = trimmed.strip_prefix("/uploads/wallpapers/") {
         ("wallpapers", name)
+    } else if let Some(name) = trimmed.strip_prefix("/uploads/releases/") {
+        ("releases", name)
     } else {
         return Err(AppError::BadRequest("无效的素材路径".into()));
     };
@@ -123,53 +134,97 @@ pub async fn delete_media_file(
         return Err(AppError::BadRequest("非法文件名".into()));
     }
 
-    let referenced = collect_referenced_paths(pool).await?;
+    // Serialize against concurrent navigation/settings writes to avoid deleting freshly referenced files.
+    let mut tx = begin_change(pool).await?;
+    let referenced = collect_referenced_paths_conn(&mut *tx).await?;
     if referenced.contains(trimmed) {
-        return Err(AppError::BadRequest("该素材正在被站点或壁纸使用，无法删除".into()));
+        return Err(AppError::BadRequest("该素材正在被站点、软件或历史快照引用，无法删除".into()));
     }
 
     let full = upload_dir.join(subdir).join(filename);
+    if subdir == "releases" && !old_enough(&full).await {
+        return Err(AppError::BadRequest("仅可清理超过 24 小时的未引用安装包".into()));
+    }
     if fs::try_exists(&full).await.unwrap_or(false) {
         fs::remove_file(&full)
             .await
             .map_err(|e| AppError::Internal(format!("删除文件失败: {e}")))?;
     }
+    tx.commit().await?;
     Ok(())
+}
+
+async fn old_enough(path: &Path) -> bool {
+    fs::metadata(path)
+        .await
+        .ok()
+        .and_then(|m| m.modified().ok())
+        .and_then(|t| t.elapsed().ok())
+        .is_some_and(|age| age.as_secs() >= 86400)
 }
 
 pub async fn cleanup_orphan_media(pool: &PgPool, upload_dir: &Path) -> AppResult<usize> {
     let all = list_media_files(pool, upload_dir).await?;
     let mut removed = 0usize;
     for item in all {
-        if !item.in_use {
-            let full = upload_dir.join(&item.category).join(&item.filename);
-            if fs::remove_file(&full).await.is_ok() {
-                removed += 1;
-            }
+        if item.can_batch_cleanup && delete_media_file(pool, upload_dir, &item.path).await.is_ok() {
+            removed += 1;
         }
     }
     Ok(removed)
 }
 
 async fn collect_referenced_paths(pool: &PgPool) -> AppResult<HashSet<String>> {
+    let mut conn = pool.acquire().await?;
+    collect_referenced_paths_conn(&mut conn).await
+}
+
+async fn collect_referenced_paths_conn(
+    conn: &mut sqlx::PgConnection,
+) -> AppResult<HashSet<String>> {
     let mut set = HashSet::new();
 
-    let icon_rows: Vec<(String,)> =
-        sqlx::query_as("SELECT icon_value FROM nav_sites WHERE icon_type = 'image' AND icon_value LIKE '/uploads/%'")
-            .fetch_all(pool)
-            .await?;
+    let icon_rows: Vec<(String,)> = sqlx::query_as(
+        r#"
+        SELECT icon_value FROM nav_sites WHERE icon_type = 'image' AND icon_value LIKE '/uploads/%'
+        UNION
+        SELECT icon_value FROM software_apps WHERE icon_type = 'image' AND icon_value LIKE '/uploads/%'
+        UNION
+        SELECT file_path FROM software_releases WHERE source_type = 'local' AND file_path LIKE '/uploads/%'
+        UNION
+        SELECT elem FROM software_apps, jsonb_array_elements_text(showcase->'screenshots') AS elem
+          WHERE jsonb_typeof(showcase->'screenshots') = 'array' AND elem LIKE '/uploads/%'
+        UNION
+        SELECT s->>'iconValue' FROM nav_snapshots, jsonb_array_elements(payload->'sites') AS s
+          WHERE s->>'iconType' = 'image' AND s->>'iconValue' LIKE '/uploads/%'
+        UNION
+        SELECT payload#>>'{settings,default_theme,wallpaperUrl}' FROM nav_snapshots
+          WHERE payload#>>'{settings,default_theme,wallpaperUrl}' LIKE '/uploads/%'
+        UNION
+        SELECT payload#>>'{settings,site_profile,favicon}' FROM nav_snapshots
+          WHERE payload#>>'{settings,site_profile,favicon}' LIKE '/uploads/%'
+        UNION
+        SELECT payload#>>'{settings,site_profile,shareImage}' FROM nav_snapshots
+          WHERE payload#>>'{settings,site_profile,shareImage}' LIKE '/uploads/%'
+        "#,
+    )
+    .fetch_all(&mut *conn)
+    .await?;
     for (v,) in icon_rows {
         set.insert(v);
     }
 
-    let settings_rows: Vec<(serde_json::Value,)> =
-        sqlx::query_as("SELECT value FROM site_settings WHERE key = 'default_theme'")
-            .fetch_all(pool)
-            .await?;
+    let settings_rows: Vec<(serde_json::Value,)> = sqlx::query_as(
+        "SELECT value FROM site_settings WHERE key IN ('default_theme', 'site_profile')",
+    )
+    .fetch_all(&mut *conn)
+    .await?;
     for (val,) in settings_rows {
-        if let Some(wp) = val.get("wallpaperUrl").and_then(|v| v.as_str()) {
-            if wp.starts_with("/uploads/") {
-                set.insert(wp.to_string());
+        for key in ["favicon", "shareImage", "wallpaperUrl"] {
+            if let Some(url) = val.get(key).and_then(|v| v.as_str()) {
+                if url.starts_with("/uploads/") {
+                    set.insert(url.to_string());
+                }
             }
         }
     }

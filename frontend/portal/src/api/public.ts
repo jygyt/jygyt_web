@@ -23,3 +23,8 @@ export async function fetchSearchSuggestions(
   const json = (await res.json()) as ApiResponse<string[]>;
   return json.code === 0 && Array.isArray(json.data) ? json.data : [];
 }
+
+export async function activity(kind: 'view' | 'open' | 'broken', id = 0) {
+  const response = await fetch(`/api/public/activity/${kind}/${id}`, { method: 'POST', keepalive: true });
+  if (!response.ok) throw new Error('提交失败');
+}

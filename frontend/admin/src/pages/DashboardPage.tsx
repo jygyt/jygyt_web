@@ -25,6 +25,16 @@ export function DashboardPage() {
     queryFn: adminApi.getDashboardStats,
   });
 
+  const {
+    data: activity,
+    isError: activityError,
+    refetch: refetchActivity,
+  } = useQuery({
+    queryKey: ['activity'],
+    queryFn: adminApi.activity,
+    refetchInterval: 60000,
+  });
+
   const healthMut = useMutation({
     mutationFn: adminApi.runHealthCheck,
     onSuccess: (count) => {
@@ -196,7 +206,71 @@ export function DashboardPage() {
         </article>
       </div>
 
-      {/* 下半区：左侧异常告警 + 右侧最近变更时间轴 */}
+      {/* 活动统计：近七天浏览、热门作品、失效反馈与软件下载 */}
+      {activityError && (
+        <div className="flex items-center justify-between rounded-lg border border-border bg-card px-4 py-3 text-xs text-muted-foreground">
+          <span>近七天访问与反馈统计加载失败</span>
+          <Button size="sm" variant="outline" onClick={() => void refetchActivity()}>
+            重试
+          </Button>
+        </div>
+      )}
+
+      {activity && (
+        <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <div className="rounded-lg border border-border bg-card p-4">
+            <div className="flex items-baseline justify-between gap-2">
+              <h2 className="text-sm font-medium">今日浏览</h2>
+              <span className="font-mono text-base font-semibold tabular-nums">
+                {activity.views[6] ?? 0}
+              </span>
+            </div>
+            <div className="mt-4 flex h-28 items-end gap-1.5" aria-label="近七天浏览量">
+              {activity.views.map((n, i) => {
+                const maxViews = Math.max(1, ...activity.views);
+                const barHeight = Math.max(4, Math.round((56 * n) / maxViews));
+                return (
+                  <div
+                    key={i}
+                    className="flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-1 text-[10px] text-muted-foreground"
+                  >
+                    <span className="max-w-full truncate tabular-nums">{n}</span>
+                    <span
+                      className="w-full rounded-t bg-primary/70 transition-all"
+                      style={{ height: barHeight }}
+                    />
+                    <span>{i === 6 ? '今' : `-${6 - i}`}</span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+          {[
+            { title: '七日热门作品', rows: activity.sites.filter((s) => s.kind === 'open') },
+            { title: '七日失效反馈', rows: activity.sites.filter((s) => s.kind === 'broken') },
+            { title: '累计下载请求', rows: activity.downloads },
+          ].map(({ title, rows }) => (
+            <div key={title} className="rounded-lg border border-border bg-card p-4 text-sm">
+              <h2 className="mb-3 font-medium">{title}</h2>
+              {!rows.length ? (
+                <p className="text-xs text-muted-foreground">暂无数据</p>
+              ) : (
+                <div className="space-y-1.5">
+                  {rows.slice(0, 5).map((row, i) => (
+                    <div className="flex items-center justify-between gap-2 text-xs" key={i}>
+                      <span className="truncate text-foreground">{row.title}</span>
+                      <span className="shrink-0 font-mono text-muted-foreground tabular-nums">
+                        {row.hits}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          ))}
+        </section>
+      )}
+
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_360px]">
         <section className="rounded-lg border border-border bg-card">
           <div className="flex items-center justify-between border-b border-border px-5 py-3.5">
