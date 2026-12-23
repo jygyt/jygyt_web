@@ -69,7 +69,7 @@ export function SnapshotsPage() {
         <div>
           <h1 className="text-2xl font-semibold tracking-tight leading-tight">快照回滚与备份</h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            最近 10 次快照和 JSON 备份仅包含站点、分组和设置。软件版本、安装包及上传的图片需另行备份。
+            最近 10 次快照和 JSON 备份仅包含站点、分组和设置。
           </p>
         </div>
 
@@ -95,6 +95,16 @@ export function SnapshotsPage() {
           </Button>
         </div>
       </div>
+
+      <details className="rounded-lg border border-border bg-card p-4 text-sm">
+        <summary className="cursor-pointer font-medium">完整备份与恢复（含软件、安装包和图片）</summary>
+        <div className="mt-3 space-y-2 text-muted-foreground">
+          <p>在部署服务器的项目根目录执行以下命令。备份期间网站会短暂停服。</p>
+          <code className="block break-all rounded bg-muted p-2">python scripts/portal_backup.py backup</code>
+          <p>备份保存在 backups 目录，包含数据库及上传文件。请妥善保管并复制到其他设备。</p>
+          <p>恢复会覆盖数据库和上传文件。请先按项目 README 校验备份，并确认来源可信。</p>
+        </div>
+      </details>
 
       {/* 按 ui-craft 原则：时间轴型变更历史不用表格，使用垂直连接线 Timeline */}
       <div className="rounded-lg border border-border bg-card p-6">

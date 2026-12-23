@@ -32,3 +32,8 @@ data/uploads/releases/*
 !data/uploads/releases/.gitkeep
 data/*.db
 data/*.db-*
+
+/backups/
+/data/previous-portal-*/
+/data/portal-*/
+__pycache__/
