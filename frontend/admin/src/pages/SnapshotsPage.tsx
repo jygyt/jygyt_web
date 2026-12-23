@@ -28,7 +28,7 @@ export function SnapshotsPage() {
   const importMut = useMutation({
     mutationFn: adminApi.importBackup,
     onSuccess: () => {
-      toast.success('全量 JSON 备份已导入生效');
+      toast.success('导航配置 JSON 备份已导入生效');
       void queryClient.invalidateQueries();
     },
     onError: (e: Error) => toast.error(e.message),
@@ -69,7 +69,7 @@ export function SnapshotsPage() {
         <div>
           <h1 className="text-2xl font-semibold tracking-tight leading-tight">快照回滚与备份</h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            系统自动保留最近 10 次结构变更快照，支持按时间轴一键回滚或离线 JSON 导入导出。
+            最近 10 次快照和 JSON 备份仅包含站点、分组和设置。软件版本、安装包及上传的图片需另行备份。
           </p>
         </div>
 
@@ -91,7 +91,7 @@ export function SnapshotsPage() {
           </Button>
           <Button size="sm" onClick={() => void handleExport()}>
             <Download className="size-3.5" />
-            导出全量备份
+            导出导航配置
           </Button>
         </div>
       </div>

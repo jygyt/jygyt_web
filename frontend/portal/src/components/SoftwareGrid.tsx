@@ -5,11 +5,13 @@ import { formatFileSize, pickRecommendedRelease, PLATFORM_LABELS } from './Softw
 
 interface SoftwareGridProps {
   loading: boolean;
+  error: string | null;
+  onRetry: () => void;
   software: SoftwareApp[];
   onSelectApp: (app: SoftwareApp) => void;
 }
 
-export function SoftwareGrid({ loading, software, onSelectApp }: SoftwareGridProps) {
+export function SoftwareGrid({ loading, error, onRetry, software, onSelectApp }: SoftwareGridProps) {
   if (loading) {
     return (
       <div className="mx-auto grid w-full max-w-5xl gap-4 md:grid-cols-2">
@@ -20,22 +22,26 @@ export function SoftwareGrid({ loading, software, onSelectApp }: SoftwareGridPro
     );
   }
 
-  if (software.length === 0) {
+  if (error || software.length === 0) {
     return (
       <div className="portal-glass-panel mx-auto flex max-w-sm flex-col items-center rounded-2xl px-6 py-10 text-center">
         <span className="mb-3 flex size-12 items-center justify-center rounded-full bg-white/10 text-zinc-300">
           <Package className="size-6" />
         </span>
-        <h3 className="text-sm font-semibold text-white">暂未发布可下载软件</h3>
-        <p className="mt-1 text-xs text-zinc-300">
-          站长可在后台「软件发布」上传安装包或添加外部下载链接。
-        </p>
-        <a
-          href="/admin/software"
-          className="mt-4 inline-flex items-center rounded-lg bg-emerald-500 px-3.5 py-2 text-xs font-medium text-zinc-950 transition-colors hover:bg-emerald-400"
-        >
-          前往后台发布软件
-        </a>
+        <h3 className="text-sm font-semibold text-white">
+          {error ? '软件列表加载失败' : '暂无可下载的软件'}
+        </h3>
+        {error ? (
+          <button
+            type="button"
+            onClick={onRetry}
+            className="mt-4 rounded-lg bg-emerald-500 px-3 py-2 text-sm text-zinc-950 hover:bg-emerald-400"
+          >
+            重新加载
+          </button>
+        ) : (
+          <p className="mt-1 text-xs text-zinc-300">新版本发布后会显示在这里。</p>
+        )}
       </div>
     );
   }
@@ -76,7 +82,7 @@ export function SoftwareGrid({ loading, software, onSelectApp }: SoftwareGridPro
                   <h3 className="truncate text-base font-semibold text-white">{app.name}</h3>
                   {recommended && (
                     <span className="rounded-full bg-emerald-500/20 px-2 py-0.5 font-mono text-[10px] font-medium text-emerald-200 ring-1 ring-emerald-400/30">
-                      {recommended.version}
+                      {recommended.version} · {PLATFORM_LABELS[recommended.platform]} · {recommended.arch}
                     </span>
                   )}
                 </div>
@@ -120,7 +126,7 @@ export function SoftwareGrid({ loading, software, onSelectApp }: SoftwareGridPro
                   className="inline-flex items-center gap-1 rounded-lg bg-white/10 px-3 py-1.5 text-xs font-medium text-zinc-100 transition-colors hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
                 >
                   <Layers className="size-3.5" />
-                  详情 / 版本 ({app.releases.length})
+                  {!recommended && app.releases.length > 0 ? '选择版本' : '查看详情'} ({app.releases.length})
                 </button>
 
                 {recommended && (

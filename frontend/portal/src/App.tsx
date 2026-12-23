@@ -122,6 +122,8 @@ export function App() {
           <section aria-label="作品与资源导航" className="mt-10 w-full">
             {activeGroupId === 'software' ? (
               <SoftwareGrid
+                error={error}
+                onRetry={() => void load()}
                 loading={loading}
                 software={software}
                 onSelectApp={setSelectedSoftware}

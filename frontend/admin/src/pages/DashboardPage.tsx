@@ -45,7 +45,7 @@ export function DashboardPage() {
       a.download = `nav-backup-${new Date().toISOString().slice(0, 10)}.json`;
       a.click();
       URL.revokeObjectURL(url);
-      toast.success('已导出全量 JSON 备份');
+      toast.success('已导出导航配置 JSON 备份');
     } catch (e) {
       toast.error(e instanceof Error ? e.message : '导出失败');
     }
@@ -100,7 +100,7 @@ export function DashboardPage() {
         <div className="flex items-center gap-2">
           <Button variant="outline" size="sm" onClick={() => void handleExport()}>
             <Download className="size-3.5" />
-            导出备份
+            导出导航配置
           </Button>
           <Button
             variant="outline"

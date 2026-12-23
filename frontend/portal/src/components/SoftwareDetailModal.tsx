@@ -22,24 +22,24 @@ export function formatFileSize(bytes: number): string {
   return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 }
 
-export function detectUserPlatform(): SoftwareRelease['platform'] {
+export function detectUserPlatform(): SoftwareRelease['platform'] | null {
   const ua = navigator.userAgent.toLowerCase();
   if (ua.includes('android')) return 'android';
-  if (ua.includes('iphone') || ua.includes('ipad')) return 'ios';
+  if (ua.includes('iphone') || ua.includes('ipad') || (ua.includes('macintosh') && navigator.maxTouchPoints > 1)) return 'ios';
   if (ua.includes('mac os') || ua.includes('macintosh')) return 'macos';
   if (ua.includes('linux')) return 'linux';
-  return 'windows';
+  if (ua.includes('windows')) return 'windows';
+  return null;
 }
 
 export function pickRecommendedRelease(app: SoftwareApp): SoftwareRelease | null {
   if (!app.releases || app.releases.length === 0) return null;
   const userOs = detectUserPlatform();
-  return (
-    app.releases.find((r) => r.isLatest && r.platform === userOs) ??
-    app.releases.find((r) => r.platform === userOs) ??
-    app.releases.find((r) => r.isLatest) ??
-    app.releases[0]
-  );
+  const native = app.releases.filter((r) => r.platform === userOs);
+  const candidates = native.length ? native : app.releases.filter((r) => r.platform === 'all');
+  // Let visitors choose when the browser cannot distinguish CPU architectures.
+  if (new Set(candidates.map((r) => r.arch.toLowerCase())).size > 1) return null;
+  return candidates.find((r) => r.isLatest) ?? candidates[0] ?? null;
 }
 
 interface SoftwareDetailModalProps {
