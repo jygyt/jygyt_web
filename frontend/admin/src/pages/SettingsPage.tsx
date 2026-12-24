@@ -10,6 +10,51 @@ import { adminApi, type SettingsMap } from '@/lib/api';
 
 type SettingsSection = 'profile' | 'theme' | 'clock' | 'health' | 'security';
 
+const SECTION_DEFAULTS: SettingsMap = {
+  site_profile: {
+    title: '个人作品与资源导航站',
+    subtitle: '',
+    icp: '',
+    email: '',
+    github: '',
+    footerNote: '',
+    layout: 'navigation',
+    publishIntranet: false,
+  },
+  default_theme: {
+    wallpaperUrl: 'preset:dune',
+    blur: 0,
+    maskOpacity: 0.34,
+    columns: 6,
+    iconSize: 58,
+    iconRadius: 16,
+    sidebarAutoHide: true,
+  },
+  clock_config: {
+    visible: true,
+    is24Hour: true,
+    showSeconds: true,
+    showLunar: true,
+  },
+  search_config: {
+    defaultEngine: 'bing',
+    enableSuggest: true,
+    enableLocalFilter: true,
+    openInNewTab: true,
+  },
+  health_check: {
+    enabled: false,
+    intervalSeconds: 300,
+    timeoutMs: 4000,
+  },
+};
+
+function parseNum(raw: string, fallback: number): number {
+  if (raw.trim() === '') return fallback;
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : fallback;
+}
+
 function formatSessionRemaining(secs: number): string {
   if (secs <= 0) return '长期';
   if (secs < 3600) return `${Math.max(1, Math.round(secs / 60))} 分钟`;
@@ -80,10 +125,12 @@ export function SettingsPage() {
   const saveKeys = (keys: string[]) => {
     const partial: SettingsMap = {};
     for (const key of keys) {
-      if (draft[key]) {
-        partial[key] = draft[key];
-      }
+      partial[key] = {
+        ...(SECTION_DEFAULTS[key] ?? {}),
+        ...(draft[key] ?? {}),
+      };
     }
+    if (Object.keys(partial).length === 0) return;
     saveMut.mutate(partial);
   };
 
@@ -317,7 +364,7 @@ export function SettingsPage() {
                     max={8}
                     value={Number(theme.columns ?? 6)}
                     onChange={(e) =>
-                      updateGroupField('default_theme', 'columns', Number(e.target.value))
+                      updateGroupField('default_theme', 'columns', parseNum(e.target.value, 6))
                     }
                   />
                 </div>
@@ -329,7 +376,7 @@ export function SettingsPage() {
                     max={76}
                     value={Number(theme.iconSize ?? 58)}
                     onChange={(e) =>
-                      updateGroupField('default_theme', 'iconSize', Number(e.target.value))
+                      updateGroupField('default_theme', 'iconSize', parseNum(e.target.value, 58))
                     }
                   />
                 </div>
@@ -341,7 +388,7 @@ export function SettingsPage() {
                     max={32}
                     value={Number(theme.iconRadius ?? 16)}
                     onChange={(e) =>
-                      updateGroupField('default_theme', 'iconRadius', Number(e.target.value))
+                      updateGroupField('default_theme', 'iconRadius', parseNum(e.target.value, 16))
                     }
                   />
                 </div>
@@ -356,7 +403,7 @@ export function SettingsPage() {
                     max={20}
                     value={Number(theme.blur ?? 0)}
                     onChange={(e) =>
-                      updateGroupField('default_theme', 'blur', Number(e.target.value))
+                      updateGroupField('default_theme', 'blur', parseNum(e.target.value, 0))
                     }
                   />
                 </div>
@@ -371,7 +418,11 @@ export function SettingsPage() {
                     max={0.75}
                     value={Number(theme.maskOpacity ?? 0.34)}
                     onChange={(e) =>
-                      updateGroupField('default_theme', 'maskOpacity', Number(e.target.value))
+                      updateGroupField(
+                        'default_theme',
+                        'maskOpacity',
+                        parseNum(e.target.value, 0.34),
+                      )
                     }
                   />
                 </div>
@@ -500,7 +551,11 @@ export function SettingsPage() {
                     max={86400}
                     value={Number(health.intervalSeconds ?? 300)}
                     onChange={(e) =>
-                      updateGroupField('health_check', 'intervalSeconds', Number(e.target.value))
+                      updateGroupField(
+                        'health_check',
+                        'intervalSeconds',
+                        parseNum(e.target.value, 300),
+                      )
                     }
                   />
                 </div>
@@ -515,7 +570,7 @@ export function SettingsPage() {
                     step={500}
                     value={Number(health.timeoutMs ?? 4000)}
                     onChange={(e) =>
-                      updateGroupField('health_check', 'timeoutMs', Number(e.target.value))
+                      updateGroupField('health_check', 'timeoutMs', parseNum(e.target.value, 4000))
                     }
                   />
                 </div>

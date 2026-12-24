@@ -11,16 +11,22 @@ import { Input, Textarea } from '@/components/ui/input';
 import { adminApi, type SoftwareApp } from '@/lib/api';
 import { LUCIDE_ICON_NAMES, resolveLucideIcon } from '@/lib/icons';
 
+const optionalHttpUrl = z
+  .string()
+  .trim()
+  .refine((v) => v === '' || /^https?:\/\/.+/i.test(v), '请输入以 http:// 或 https:// 开头的链接')
+  .default('');
+
 const appSchema = z.object({
-  name: z.string().trim().min(1, '请输入软件名称'),
-  slug: z.string().default(''),
-  summary: z.string().default(''),
+  name: z.string().trim().min(1, '请输入软件名称').max(128, '软件名称不能超过 128 个字符'),
+  slug: z.string().max(64, '标识不能超过 64 个字符').default(''),
+  summary: z.string().max(255, '一句话亮点不能超过 255 个字符').default(''),
   description: z.string().default(''),
   iconType: z.enum(['image', 'text', 'lucide']).default('lucide'),
   iconValue: z.string().default('Package'),
   iconBg: z.string().default('#059669'),
-  homepageUrl: z.string().default(''),
-  repoUrl: z.string().default(''),
+  homepageUrl: optionalHttpUrl,
+  repoUrl: optionalHttpUrl,
   screenshots: z.string().default(''),
   instructions: z.string().default(''),
   requirements: z.string().default(''),
@@ -225,14 +231,14 @@ export function SoftwareAppSheet({ open, app, onOpenChange, onSaved }: SoftwareA
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5">
                 <label className="text-xs font-medium text-muted-foreground">软件名称 *</label>
-                <Input placeholder="例如：桌面工具箱" {...form.register('name')} />
+                <Input maxLength={128} placeholder="例如：桌面工具箱" {...form.register('name')} />
                 {form.formState.errors.name && (
                   <p className="text-xs text-destructive">{form.formState.errors.name.message}</p>
                 )}
               </div>
               <div className="space-y-1.5">
                 <label className="text-xs font-medium text-muted-foreground">英文标识（可选）</label>
-                <Input placeholder="desktop-toolbox" {...form.register('slug')} />
+                <Input maxLength={64} placeholder="desktop-toolbox" {...form.register('slug')} />
               </div>
             </div>
 
@@ -266,6 +272,7 @@ export function SoftwareAppSheet({ open, app, onOpenChange, onSaved }: SoftwareA
             <div className="space-y-1.5">
               <label className="text-xs font-medium text-muted-foreground">一句话亮点</label>
               <Input
+                maxLength={255}
                 placeholder="面向效率用户的轻量桌面工具，开箱即用"
                 {...form.register('summary')}
               />
@@ -342,7 +349,23 @@ export function SoftwareAppSheet({ open, app, onOpenChange, onSaved }: SoftwareA
                 <div className="space-y-1.5">
                   <label className="text-xs font-medium text-muted-foreground">图标类型</label>
                   <select
-                    {...form.register('iconType')}
+                    value={iconType}
+                    onChange={(e) => {
+                      const next = e.target.value as 'image' | 'text' | 'lucide';
+                      const curVal = form.getValues('iconValue');
+                      form.setValue('iconType', next);
+                      if (next === 'lucide' && !LUCIDE_ICON_NAMES.includes(curVal)) {
+                        form.setValue('iconValue', 'Package');
+                      } else if (
+                        next === 'text' &&
+                        (/^(\/uploads\/|https?:\/\/)/i.test(curVal) ||
+                          LUCIDE_ICON_NAMES.includes(curVal))
+                      ) {
+                        form.setValue('iconValue', '');
+                      } else if (next === 'image' && LUCIDE_ICON_NAMES.includes(curVal)) {
+                        form.setValue('iconValue', '');
+                      }
+                    }}
                     className="flex h-9 w-full rounded-md border border-input bg-card px-2.5 text-sm"
                   >
                     <option value="lucide">Lucide 图标</option>
@@ -442,10 +465,20 @@ export function SoftwareAppSheet({ open, app, onOpenChange, onSaved }: SoftwareA
                 <div className="space-y-1.5">
                   <label className="text-xs font-medium text-muted-foreground">官网 / 文档链接</label>
                   <Input placeholder="https://..." {...form.register('homepageUrl')} />
+                  {form.formState.errors.homepageUrl && (
+                    <p className="text-xs text-destructive">
+                      {form.formState.errors.homepageUrl.message}
+                    </p>
+                  )}
                 </div>
                 <div className="space-y-1.5">
                   <label className="text-xs font-medium text-muted-foreground">源码仓库</label>
                   <Input placeholder="https://github.com/..." {...form.register('repoUrl')} />
+                  {form.formState.errors.repoUrl && (
+                    <p className="text-xs text-destructive">
+                      {form.formState.errors.repoUrl.message}
+                    </p>
+                  )}
                 </div>
               </div>
             </div>

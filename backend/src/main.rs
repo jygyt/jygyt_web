@@ -71,6 +71,7 @@ async fn main() {
 
     // Always spawn loop; it dynamically checks `site_settings.health_check` (falling back to env).
     spawn_health_check_loop(app_state.clone());
+    routes::public::spawn_activity_retention_loop(app_state.pool.clone());
 
     let path_auth = build_path_auth_config();
 

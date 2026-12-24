@@ -18,13 +18,73 @@ pub struct AppConfig {
     pub cors_allowed_origins: Vec<String>,
 }
 
+/// Percent-encode userinfo components (username/password) for postgres:// and redis:// URLs
+/// so strong passwords containing `@`, `#`, `/`, `?`, `%`, or `:` never break URL parsing.
+pub fn encode_userinfo_component(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for b in raw.as_bytes() {
+        let ch = *b as char;
+        if ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.' | '~') {
+            out.push(ch);
+        } else {
+            out.push_str(&format!("%{:02X}", b));
+        }
+    }
+    out
+}
+
+fn build_database_url_from_env() -> String {
+    if let Ok(url) = env::var("DATABASE_URL") {
+        let trimmed = url.trim();
+        if !trimmed.is_empty() {
+            return trimmed.to_string();
+        }
+    }
+    let host = env::var("POSTGRES_HOST").unwrap_or_else(|_| "127.0.0.1".to_string());
+    let port = env::var("POSTGRES_PORT").unwrap_or_else(|_| "5432".to_string());
+    let db = env::var("POSTGRES_DB").unwrap_or_else(|_| "nav_portal".to_string());
+    let user = env::var("POSTGRES_USER").unwrap_or_else(|_| "nav_user".to_string());
+    let password =
+        env::var("POSTGRES_PASSWORD").unwrap_or_else(|_| "nav_dev_pg_password_2026".to_string());
+    format!(
+        "postgres://{}:{}@{}:{}/{}",
+        encode_userinfo_component(&user),
+        encode_userinfo_component(&password),
+        host,
+        port,
+        db
+    )
+}
+
+fn build_redis_url_from_env() -> Option<String> {
+    if let Ok(url) = env::var("REDIS_URL") {
+        let trimmed = url.trim();
+        if !trimmed.is_empty() {
+            return Some(trimmed.to_string());
+        }
+    }
+    let host = env::var("REDIS_HOST").ok().filter(|v| !v.trim().is_empty())?;
+    let port = env::var("REDIS_PORT").unwrap_or_else(|_| "6379".to_string());
+    let db = env::var("REDIS_DB").unwrap_or_else(|_| "0".to_string());
+    let password = env::var("REDIS_PASSWORD").unwrap_or_default();
+    if password.is_empty() {
+        Some(format!("redis://{host}:{port}/{db}"))
+    } else {
+        Some(format!(
+            "redis://:{}@{}:{}/{}",
+            encode_userinfo_component(&password),
+            host,
+            port,
+            db
+        ))
+    }
+}
+
 impl AppConfig {
     pub fn from_env() -> Self {
         let bind_addr = env::var("BIND_ADDR").unwrap_or_else(|_| "0.0.0.0:3000".to_string());
-        let database_url = env::var("DATABASE_URL").unwrap_or_else(|_| {
-            "postgres://nav_user:nav_dev_pg_password_2026@127.0.0.1:5432/nav_portal".to_string()
-        });
-        let redis_url = env::var("REDIS_URL").ok().filter(|v| !v.trim().is_empty());
+        let database_url = build_database_url_from_env();
+        let redis_url = build_redis_url_from_env();
         let sa_token_storage = env::var("SA_TOKEN_STORAGE")
             .unwrap_or_else(|_| "redis".to_string())
             .to_lowercase();
@@ -73,5 +133,19 @@ impl AppConfig {
             cookie_secure,
             cors_allowed_origins,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::encode_userinfo_component;
+
+    #[test]
+    fn percent_encodes_special_password_characters() {
+        assert_eq!(
+            encode_userinfo_component("P@ss#w/o?r%d:1!"),
+            "P%40ss%23w%2Fo%3Fr%25d%3A1%21"
+        );
+        assert_eq!(encode_userinfo_component("safe_Pass-1.2~"), "safe_Pass-1.2~");
     }
 }

@@ -30,11 +30,25 @@ export function LoginPage() {
     try {
       await adminApi.login(values.username, values.password);
       toast.success('登录成功，欢迎回来');
-      const rawRedirect = new URLSearchParams(window.location.search).get('redirect');
-      if (rawRedirect && rawRedirect.startsWith('/') && !rawRedirect.startsWith('//')) {
-        const normalized = rawRedirect.replace(/^\/admin(?=\/|$)/, '') || '/';
-        if (normalized !== '/login') {
-          window.location.assign(rawRedirect.startsWith('/admin') ? rawRedirect : `/admin${normalized}`);
+      let rawRedirect = new URLSearchParams(window.location.search).get('redirect')?.trim() ?? '';
+      if (rawRedirect.startsWith('"') && rawRedirect.endsWith('"') && rawRedirect.length >= 2) {
+        try {
+          const parsed = JSON.parse(rawRedirect);
+          if (typeof parsed === 'string') rawRedirect = parsed.trim();
+        } catch {
+          rawRedirect = '';
+        }
+      }
+      if (
+        rawRedirect.startsWith('/') &&
+        !rawRedirect.startsWith('//') &&
+        !rawRedirect.includes('\\')
+      ) {
+        const normalized = rawRedirect.replace(/^\/admin(?=\/|\?|$)/, '') || '/';
+        if (!normalized.startsWith('/login')) {
+          window.location.assign(
+            rawRedirect.startsWith('/admin') ? rawRedirect : `/admin${normalized}`,
+          );
           return;
         }
       }

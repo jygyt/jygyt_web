@@ -65,8 +65,12 @@ pub async fn record_snapshot(
     let payload_json =
         serde_json::to_value(&payload).map_err(|e| AppError::Internal(e.to_string()))?;
 
+    // Clamp summary to fit nav_snapshots.summary VARCHAR(128) cleanly even for long site titles.
+    let raw_summary = summary.into();
+    let safe_summary: String = raw_summary.chars().take(120).collect();
+
     sqlx::query("INSERT INTO nav_snapshots (summary, operator_id, payload) VALUES ($1, $2, $3)")
-        .bind(summary.into())
+        .bind(safe_summary)
         .bind(operator_id)
         .bind(payload_json)
         .execute(&mut *pool)

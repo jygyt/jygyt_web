@@ -170,7 +170,13 @@ export function DashboardPage() {
           <p className="mt-3 text-3xl font-semibold tracking-tight tabular-nums">
             {data.totalGroups}
           </p>
-          <p className="mt-1 text-xs text-muted-foreground">支持左侧栏自动隐藏与排序</p>
+          <p className="mt-1 text-xs text-muted-foreground">
+            已发布软件{' '}
+            <Link to="/software" className="text-primary hover:underline tabular-nums">
+              {data.totalSoftware ?? 0}
+            </Link>{' '}
+            款 · 支持侧栏自动隐藏
+          </p>
         </article>
 
         <article className="rounded-lg border border-border bg-card p-5">

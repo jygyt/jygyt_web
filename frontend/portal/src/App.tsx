@@ -75,7 +75,10 @@ export function App() {
     showLunarOverride,
   } = useLocalPrefStore();
 
-  const [pathname, setPathname] = useState(() => window.location.pathname);
+  const [locationState, setLocationState] = useState(() => ({
+    pathname: window.location.pathname,
+    search: window.location.search,
+  }));
   const [prefsOpen, setPrefsOpen] = useState(false);
   const [iframeSite, setIframeSite] = useState<{ id: number; title: string; url: string } | null>(
     null,
@@ -89,21 +92,26 @@ export function App() {
   const [retryList, setRetryList] = useState(0);
   const [retryDetail, setRetryDetail] = useState(0);
 
+  const detailAppRef = useRef<SoftwareApp | null>(null);
   const reportedBrokenRef = useRef<Set<number>>(new Set());
   const defaultLayoutAppliedRef = useRef(false);
 
-  const route = useMemo(() => parseRoute(pathname), [pathname]);
+  const route = useMemo(() => parseRoute(locationState.pathname), [locationState.pathname]);
   const detailSlug = route.kind === 'software_detail' ? route.slug : null;
 
-  const navigate = useCallback((nextPath: string, replace = false) => {
-    if (window.location.pathname !== nextPath) {
+  const navigate = useCallback((nextUrl: string, replace = false) => {
+    const currentUrl = `${window.location.pathname}${window.location.search}`;
+    if (currentUrl !== nextUrl) {
       if (replace) {
-        window.history.replaceState(null, '', nextPath);
+        window.history.replaceState(null, '', nextUrl);
       } else {
-        window.history.pushState(null, '', nextPath);
+        window.history.pushState(null, '', nextUrl);
       }
     }
-    setPathname(nextPath);
+    setLocationState({
+      pathname: window.location.pathname,
+      search: window.location.search,
+    });
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
@@ -112,9 +120,13 @@ export function App() {
     void load();
   }, [load]);
 
-  // Keep pathname & active view synchronized with browser back/forward
+  // Keep pathname & search synchronized with browser back/forward
   useEffect(() => {
-    const sync = () => setPathname(window.location.pathname);
+    const sync = () =>
+      setLocationState({
+        pathname: window.location.pathname,
+        search: window.location.search,
+      });
     window.addEventListener('popstate', sync);
     return () => window.removeEventListener('popstate', sync);
   }, []);
@@ -123,25 +135,26 @@ export function App() {
     if (route.kind === 'software_list') {
       setActiveGroupId('software');
     } else if (route.kind === 'home') {
-      const groupParam = new URLSearchParams(window.location.search).get('group');
+      const groupParam = new URLSearchParams(locationState.search).get('group');
       const parsedGroup = groupParam ? Number(groupParam) : NaN;
       if (Number.isInteger(parsedGroup) && parsedGroup > 0) {
         setActiveGroupId(parsedGroup);
-      } else if (activeGroupId === 'software') {
+      } else {
         setActiveGroupId('all');
       }
     }
-  }, [route.kind, setActiveGroupId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [route.kind, locationState.search, setActiveGroupId]);
 
-  // Apply configured homepage layout when landing on `/`
+  // Apply configured homepage layout when landing on `/` without an explicit `?group=` param
   useEffect(() => {
     const layout = settings.site_profile?.layout;
     if (!layout || defaultLayoutAppliedRef.current) return;
     defaultLayoutAppliedRef.current = true;
-    if (route.kind === 'home' && layout === 'software') {
+    const hasExplicitGroup = new URLSearchParams(locationState.search).has('group');
+    if (route.kind === 'home' && !hasExplicitGroup && layout === 'software') {
       setActiveGroupId('software');
     }
-  }, [route.kind, settings.site_profile?.layout, setActiveGroupId]);
+  }, [route.kind, locationState.search, settings.site_profile?.layout, setActiveGroupId]);
 
   // Apply site head metadata when not on software detail page
   useEffect(() => {
@@ -177,17 +190,22 @@ export function App() {
     return () => controller.abort();
   }, [retryList]);
 
-  // Fetch software detail when visiting `/software/:slug`
+  // Fetch software detail when visiting `/software/:slug` without flashing on legacy slug redirects
   useEffect(() => {
     if (!detailSlug) {
+      detailAppRef.current = null;
       setDetailApp(null);
       setDetailError(null);
       setDetailBusy(false);
       return;
     }
+    if (detailAppRef.current?.slug === detailSlug && retryDetail === 0) {
+      return;
+    }
     const controller = new AbortController();
     setDetailBusy(true);
     setDetailError(null);
+    detailAppRef.current = null;
     setDetailApp(null);
     void (async () => {
       try {
@@ -195,6 +213,7 @@ export function App() {
           signal: controller.signal,
         });
         if (response.status === 404) {
+          detailAppRef.current = null;
           setDetailApp(null);
           return;
         }
@@ -202,12 +221,13 @@ export function App() {
         const result = await response.json();
         if (result.code !== 0) throw new Error();
         const loaded = result.data as SoftwareApp;
+        detailAppRef.current = loaded;
+        setDetailApp(loaded);
         if (loaded.slug !== detailSlug) {
           const canonical = `/software/${encodeURIComponent(loaded.slug)}`;
           window.history.replaceState(null, '', canonical);
-          setPathname(canonical);
+          setLocationState({ pathname: canonical, search: '' });
         }
-        setDetailApp(loaded);
       } catch {
         if (!controller.signal.aborted) setDetailError('软件加载失败');
       } finally {
@@ -232,12 +252,26 @@ export function App() {
   const minimalMode = preferredMinimal && activeGroupId !== 'software';
 
   const selectView = (view: ActiveNavView) => {
-    const nextPath = view === 'software' ? '/software' : '/';
-    if (window.location.pathname !== nextPath) {
-      window.history.pushState(null, '', nextPath);
-      setPathname(nextPath);
+    const nextUrl =
+      view === 'software' ? '/software' : typeof view === 'number' ? `/?group=${view}` : '/';
+    const currentUrl = `${window.location.pathname}${window.location.search}`;
+    if (currentUrl !== nextUrl) {
+      window.history.pushState(null, '', nextUrl);
+      setLocationState({
+        pathname: window.location.pathname,
+        search: window.location.search,
+      });
     }
     setActiveGroupId(view);
+  };
+
+  const handleToggleMinimal = () => {
+    if (activeGroupId === 'software') {
+      selectView('all');
+      setMinimalMode(true);
+    } else {
+      toggleMinimalMode();
+    }
   };
 
   const visibleSites = useMemo(() => {
@@ -362,7 +396,10 @@ export function App() {
               />
             </Suspense>
           ) : (
-            <main className="mx-auto flex max-w-md flex-col items-center justify-center px-6 py-28 text-center text-white" role="status">
+            <main
+              className="mx-auto flex max-w-md flex-col items-center justify-center px-6 py-28 text-center text-white"
+              role="status"
+            >
               <div className="portal-glass-panel w-full space-y-4 rounded-2xl p-8">
                 <h1 className="text-base font-semibold">
                   {detailBusy
@@ -444,6 +481,8 @@ export function App() {
         softwareActive={activeGroupId === 'software' && !minimalMode}
         softwareCount={softwareList.length}
         hasIntranet={hasIntranet}
+        minimalMode={minimalMode}
+        onToggleMinimal={handleToggleMinimal}
         onToggleSoftware={() => {
           selectView(activeGroupId === 'software' ? 'all' : 'software');
         }}
@@ -471,14 +510,7 @@ export function App() {
           showSeconds={showSecondsOverride ?? clockCfg?.showSeconds ?? true}
           showLunar={showLunarOverride ?? clockCfg?.showLunar ?? true}
           minimalMode={minimalMode}
-          onToggleMinimal={() => {
-            if (activeGroupId === 'software') {
-              selectView('all');
-              setMinimalMode(true);
-            } else {
-              toggleMinimalMode();
-            }
-          }}
+          onToggleMinimal={handleToggleMinimal}
         />
 
         <div className="mt-6 w-full">

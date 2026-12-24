@@ -182,8 +182,12 @@ async fn create_group(
 ) -> AppResult<Json<ApiResponse<NavGroup>>> {
     let mut tx = begin_change(&state.pool).await?;
     let name = req.name.trim();
-    if name.is_empty() {
-        return Err(AppError::BadRequest("分类名称不能为空".into()));
+    if name.is_empty() || name.chars().count() > 64 {
+        return Err(AppError::BadRequest("分类名称长度应为 1 至 64 个字符".into()));
+    }
+    let icon = req.icon.unwrap_or_else(|| "Folder".to_string());
+    if icon.chars().count() > 128 {
+        return Err(AppError::BadRequest("分类图标名称不能超过 128 个字符".into()));
     }
 
     let next_order = match req.sort_order {
@@ -201,7 +205,7 @@ async fn create_group(
         "INSERT INTO nav_groups (name, icon, sort_order, is_visible) VALUES ($1, $2, $3, $4) RETURNING *",
     )
     .bind(name)
-    .bind(req.icon.unwrap_or_else(|| "Folder".to_string()))
+    .bind(&icon)
     .bind(next_order)
     .bind(req.is_visible.unwrap_or(true))
     .fetch_one(&mut *tx)
@@ -226,8 +230,11 @@ async fn update_group(
 ) -> AppResult<Json<ApiResponse<NavGroup>>> {
     let mut tx = begin_change(&state.pool).await?;
     let name = req.name.trim();
-    if name.is_empty() {
-        return Err(AppError::BadRequest("分类名称不能为空".into()));
+    if name.is_empty() || name.chars().count() > 64 {
+        return Err(AppError::BadRequest("分类名称长度应为 1 至 64 个字符".into()));
+    }
+    if req.icon.as_deref().is_some_and(|i| i.chars().count() > 128) {
+        return Err(AppError::BadRequest("分类图标名称不能超过 128 个字符".into()));
     }
 
     let group: NavGroup = sqlx::query_as(
@@ -359,8 +366,23 @@ async fn list_sites(
 fn validate_site_fields(
     req: &UpsertSiteRequest,
 ) -> AppResult<(String, Option<String>, Option<String>, Option<String>)> {
-    if req.title.trim().is_empty() {
-        return Err(AppError::BadRequest("站点标题不能为空".into()));
+    let title = req.title.trim();
+    if title.is_empty() || title.chars().count() > 128 {
+        return Err(AppError::BadRequest("站点标题长度应为 1 至 128 个字符".into()));
+    }
+    if req
+        .description
+        .as_deref()
+        .is_some_and(|d| d.trim().chars().count() > 2000)
+    {
+        return Err(AppError::BadRequest("站点简介不能超过 2000 个字符".into()));
+    }
+    if req
+        .icon_bg
+        .as_deref()
+        .is_some_and(|bg| bg.trim().chars().count() > 32)
+    {
+        return Err(AppError::BadRequest("图标底色长度不能超过 32 个字符".into()));
     }
     let clean_url = validate_http_url(&req.url, "站点链接")?;
     let intranet = validate_optional_http_url(req.intranet_url.clone(), "内网地址")?;
@@ -750,8 +772,33 @@ async fn get_settings(
     Ok(ApiResponse::ok(map))
 }
 
+const ALLOWED_SETTINGS_KEYS: &[&str] = &[
+    "site_profile",
+    "default_theme",
+    "clock_config",
+    "search_config",
+    "health_check",
+];
+
 fn validate_settings_payload(payload: &Map<String, Value>) -> AppResult<()> {
+    if payload.is_empty() {
+        return Err(AppError::BadRequest("设置内容不能为空".into()));
+    }
+    for (key, value) in payload {
+        if !ALLOWED_SETTINGS_KEYS.contains(&key.as_str()) {
+            return Err(AppError::BadRequest(format!("不支持的设置项: {key}")));
+        }
+        if !value.is_object() {
+            return Err(AppError::BadRequest(format!("设置项 {key} 必须为 JSON 对象")));
+        }
+    }
+
     if let Some(profile) = payload.get("site_profile").and_then(Value::as_object) {
+        if let Some(layout) = profile.get("layout").and_then(Value::as_str) {
+            if !matches!(layout, "navigation" | "portfolio" | "software" | "custom") {
+                return Err(AppError::BadRequest("不支持的首页布局模式".into()));
+            }
+        }
         if let Some(gh) = profile
             .get("github")
             .and_then(Value::as_str)
@@ -778,16 +825,41 @@ fn validate_settings_payload(payload: &Map<String, Value>) -> AppResult<()> {
         {
             validate_media_or_http_url(wp, "默认壁纸地址")?;
         }
+        if let Some(cols) = theme.get("columns").and_then(Value::as_i64) {
+            if !(4..=10).contains(&cols) {
+                return Err(AppError::BadRequest("桌面默认列数需在 4 至 10 之间".into()));
+            }
+        }
+        if let Some(size) = theme.get("iconSize").and_then(Value::as_i64) {
+            if !(32..=128).contains(&size) {
+                return Err(AppError::BadRequest("图标尺寸需在 32 至 128 像素之间".into()));
+            }
+        }
+        if let Some(radius) = theme.get("iconRadius").and_then(Value::as_i64) {
+            if !(0..=64).contains(&radius) {
+                return Err(AppError::BadRequest("图标圆角需在 0 至 64 像素之间".into()));
+            }
+        }
+        if let Some(blur) = theme.get("blur").and_then(Value::as_i64) {
+            if !(0..=40).contains(&blur) {
+                return Err(AppError::BadRequest("壁纸模糊度需在 0 至 40 之间".into()));
+            }
+        }
+        if let Some(opacity) = theme.get("maskOpacity").and_then(Value::as_f64) {
+            if !(0.0..=0.95).contains(&opacity) {
+                return Err(AppError::BadRequest("遮罩透明度需在 0 至 0.95 之间".into()));
+            }
+        }
     }
 
     if let Some(hc) = payload.get("health_check").and_then(Value::as_object) {
         if let Some(interval) = hc.get("intervalSeconds").and_then(Value::as_i64) {
-            if interval < 60 || interval > 86_400 {
+            if !(60..=86_400).contains(&interval) {
                 return Err(AppError::BadRequest("探活间隔需在 60 至 86400 秒之间".into()));
             }
         }
         if let Some(timeout) = hc.get("timeoutMs").and_then(Value::as_i64) {
-            if timeout < 1000 || timeout > 15_000 {
+            if !(1000..=15_000).contains(&timeout) {
                 return Err(AppError::BadRequest("探活超时需在 1000 至 15000 毫秒之间".into()));
             }
         }

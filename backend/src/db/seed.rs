@@ -113,12 +113,18 @@ async fn seed_default_settings(pool: &PgPool) -> Result<(), String> {
 }
 
 async fn seed_default_content(pool: &PgPool) -> Result<(), String> {
-    let count: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM nav_groups")
+    let (group_count,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM nav_groups")
         .fetch_one(pool)
         .await
         .map_err(|e| format!("failed to query nav_groups count: {e}"))?;
+    let (snapshot_count,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM nav_snapshots")
+        .fetch_one(pool)
+        .await
+        .map_err(|e| format!("failed to query nav_snapshots count: {e}"))?;
 
-    if count.0 > 0 {
+    // Only seed sample groups/sites on a fresh database; if snapshots exist, the admin
+    // deliberately cleared groups and demo items must not resurrect on restart.
+    if group_count > 0 || snapshot_count > 0 {
         return Ok(());
     }
 

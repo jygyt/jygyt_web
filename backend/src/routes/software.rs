@@ -15,6 +15,7 @@ use url::Url;
 
 use crate::auth::AdminUser;
 use crate::error::{ApiResponse, AppError, AppResult};
+use crate::routes::public::compute_etag;
 use crate::models::software::{
     CreateExternalReleaseRequest, SoftwareApp, SoftwareAppWithReleases, SoftwareRelease,
     UpdateReleaseRequest, UpsertSoftwareAppRequest,
@@ -127,7 +128,10 @@ fn validate_showcase(raw: Option<Value>) -> AppResult<Option<Value>> {
     Ok(Some(clean))
 }
 
-async fn list_public_software(State(state): State<AppState>) -> AppResult<impl IntoResponse> {
+async fn list_public_software(
+    State(state): State<AppState>,
+    req_headers: axum::http::HeaderMap,
+) -> AppResult<Response> {
     let apps = sqlx::query_as::<_, SoftwareApp>(
         "SELECT * FROM software_apps WHERE is_visible ORDER BY is_featured DESC, sort_order, id DESC",
     )
@@ -155,12 +159,49 @@ async fn list_public_software(State(state): State<AppState>) -> AppResult<impl I
         })
         .collect();
 
-    let mut headers = axum::http::HeaderMap::new();
-    headers.insert(
-        header::CACHE_CONTROL,
-        HeaderValue::from_static("public, max-age=15"),
+    let envelope = ApiResponse {
+        code: 0,
+        message: "ok".to_string(),
+        data: list,
+    };
+    let body = serde_json::to_vec(&envelope).map_err(|e| AppError::Internal(e.to_string()))?;
+    let etag = compute_etag(&body);
+
+    if req_headers
+        .get(header::IF_NONE_MATCH)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.trim() == etag)
+    {
+        let mut res = Response::builder()
+            .status(StatusCode::NOT_MODIFIED)
+            .body(Body::empty())
+            .map_err(|e| AppError::Internal(e.to_string()))?;
+        if let Ok(hv) = HeaderValue::from_str(&etag) {
+            res.headers_mut().insert(header::ETAG, hv);
+        }
+        res.headers_mut().insert(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("no-cache"),
+        );
+        return Ok(res);
+    }
+
+    let mut res = Response::builder()
+        .status(StatusCode::OK)
+        .body(Body::from(body))
+        .map_err(|e| AppError::Internal(e.to_string()))?;
+    res.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/json"),
     );
-    Ok((headers, ApiResponse::ok(list)))
+    if let Ok(hv) = HeaderValue::from_str(&etag) {
+        res.headers_mut().insert(header::ETAG, hv);
+    }
+    res.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("no-cache"),
+    );
+    Ok(res)
 }
 
 async fn software_detail(
@@ -235,19 +276,23 @@ async fn download_release(
     let response = download_response(&state, &release).await?;
 
     if should_count_download(&method, &headers) {
-        // Atomic increments without blocking unrelated releases via parent FOR UPDATE lock.
+        // Check parent visibility inside the CTE itself so both increments commit or neither runs.
         let updated: Option<(i64,)> = sqlx::query_as(
             r#"
             WITH rel AS (
-                UPDATE software_releases
-                SET download_count = download_count + 1
-                WHERE id = $1 AND is_visible = TRUE
-                RETURNING app_id
+                UPDATE software_releases r
+                SET download_count = r.download_count + 1
+                FROM software_apps a
+                WHERE r.id = $1
+                  AND r.is_visible = TRUE
+                  AND a.id = r.app_id
+                  AND a.is_visible = TRUE
+                RETURNING r.app_id
             )
             UPDATE software_apps a
-            SET total_downloads = total_downloads + 1
+            SET total_downloads = a.total_downloads + 1
             FROM rel
-            WHERE a.id = rel.app_id AND a.is_visible = TRUE
+            WHERE a.id = rel.app_id
             RETURNING a.id
             "#,
         )
@@ -400,15 +445,34 @@ async fn delete_software_link(
     Ok(ApiResponse::ok(true))
 }
 
+fn validate_app_text_fields(req: &UpsertSoftwareAppRequest) -> AppResult<String> {
+    let name = req.name.trim();
+    if name.is_empty() || name.chars().count() > 128 {
+        return Err(AppError::BadRequest("软件名称长度应为 1 至 128 个字符".into()));
+    }
+    if req
+        .summary
+        .as_deref()
+        .is_some_and(|s| s.trim().chars().count() > 255)
+    {
+        return Err(AppError::BadRequest("一句话亮点不能超过 255 个字符".into()));
+    }
+    if req
+        .icon_bg
+        .as_deref()
+        .is_some_and(|bg| bg.trim().chars().count() > 32)
+    {
+        return Err(AppError::BadRequest("图标底色长度不能超过 32 个字符".into()));
+    }
+    Ok(name.to_string())
+}
+
 async fn create_software_app(
     State(state): State<AppState>,
     _admin: AdminUser,
     Json(req): Json<UpsertSoftwareAppRequest>,
 ) -> AppResult<Json<ApiResponse<SoftwareApp>>> {
-    let name = req.name.trim();
-    if name.is_empty() {
-        return Err(AppError::BadRequest("软件名称不能为空".into()));
-    }
+    let name = validate_app_text_fields(&req)?;
 
     if let Some(itype) = &req.icon_type {
         if !matches!(itype.as_str(), "image" | "text" | "lucide") {
@@ -432,7 +496,7 @@ async fn create_software_app(
         req.slug
             .as_deref()
             .filter(|s| !s.trim().is_empty())
-            .unwrap_or(name),
+            .unwrap_or(&name),
     );
     let tags_json =
         serde_json::to_value(req.tags.unwrap_or_default()).unwrap_or_else(|_| json!([]));
@@ -492,10 +556,7 @@ async fn update_software_app(
     Path(id): Path<i64>,
     Json(req): Json<UpsertSoftwareAppRequest>,
 ) -> AppResult<Json<ApiResponse<SoftwareApp>>> {
-    let name = req.name.trim();
-    if name.is_empty() {
-        return Err(AppError::BadRequest("软件名称不能为空".into()));
-    }
+    let name = validate_app_text_fields(&req)?;
 
     if let Some(itype) = &req.icon_type {
         if !matches!(itype.as_str(), "image" | "text" | "lucide") {
@@ -710,6 +771,28 @@ async fn commit_release(
     Ok(())
 }
 
+fn validate_arch(raw: &str) -> AppResult<&str> {
+    let arch = raw.trim();
+    if arch.is_empty() || arch.chars().count() > 32 {
+        return Err(AppError::BadRequest("架构长度应为 1 至 32 个字符".into()));
+    }
+    Ok(arch)
+}
+
+fn validate_optional_sha256(raw: Option<String>) -> AppResult<String> {
+    let Some(val) = raw else {
+        return Ok(String::new());
+    };
+    let trimmed = val.trim().to_lowercase();
+    if trimmed.is_empty() {
+        return Ok(String::new());
+    }
+    if trimmed.len() != 64 || !trimmed.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(AppError::BadRequest("SHA-256 必须为 64 位十六进制字符串".into()));
+    }
+    Ok(trimmed)
+}
+
 async fn upload_release(
     State(state): State<AppState>,
     _admin: AdminUser,
@@ -729,6 +812,7 @@ async fn upload_release(
     let mut arch = "x64".to_string();
     let mut changelog = String::new();
     let mut is_latest = true;
+    let mut saw_version = false;
     let mut saved_file = None;
 
     while let Some(field) = multipart
@@ -739,17 +823,21 @@ async fn upload_release(
         let name = field.name().unwrap_or("").to_string();
         match name.as_str() {
             "version" => {
+                saw_version = true;
                 version = field.text().await.unwrap_or_default().trim().to_string();
+                validate_version(&version)?;
             }
             "platform" => {
                 let p = field.text().await.unwrap_or_default().trim().to_lowercase();
                 if !p.is_empty() {
+                    validate_platform(&p)?;
                     platform = p;
                 }
             }
             "arch" => {
                 let a = field.text().await.unwrap_or_default().trim().to_string();
                 if !a.is_empty() {
+                    validate_arch(&a)?;
                     arch = a;
                 }
             }
@@ -764,6 +852,11 @@ async fn upload_release(
                 if saved_file.is_some() {
                     return Err(AppError::BadRequest("每次只能上传一个安装包".into()));
                 }
+                if saw_version {
+                    validate_version(&version)?;
+                }
+                validate_platform(&platform)?;
+                validate_arch(&arch)?;
                 saved_file = Some(stream_save_release_field(&state.config.upload_dir, field).await?);
             }
             _ => {}
@@ -774,6 +867,7 @@ async fn upload_release(
         saved_file.ok_or_else(|| AppError::BadRequest("请选择要上传的安装包文件".into()))?;
     let version = validate_version(&version)?;
     validate_platform(&platform)?;
+    validate_arch(&arch)?;
 
     let mut tx = lock_app(&state.pool, app_id).await?;
 
@@ -831,6 +925,12 @@ async fn create_external_release(
         .to_lowercase();
     validate_platform(&platform)?;
     let arch = req.arch.unwrap_or_else(|| "x64".to_string());
+    validate_arch(&arch)?;
+    let file_size = req.file_size.unwrap_or(0);
+    if file_size < 0 {
+        return Err(AppError::BadRequest("文件大小不能为负数".into()));
+    }
+    let sha256 = validate_optional_sha256(req.sha256)?;
     let is_latest = req.is_latest.unwrap_or(true);
 
     let fallback_name = parsed_url
@@ -862,8 +962,8 @@ async fn create_external_release(
     .bind(&arch)
     .bind(parsed_url.as_str())
     .bind(&file_name)
-    .bind(req.file_size.unwrap_or(0))
-    .bind(req.sha256.unwrap_or_default().trim())
+    .bind(file_size)
+    .bind(&sha256)
     .bind(req.changelog.unwrap_or_default().trim())
     .bind(is_latest)
     .bind(req.is_visible.unwrap_or(true))
@@ -882,6 +982,9 @@ async fn update_release(
 ) -> AppResult<Json<ApiResponse<SoftwareRelease>>> {
     if let Some(p) = &req.platform {
         validate_platform(p)?;
+    }
+    if let Some(a) = &req.arch {
+        validate_arch(a)?;
     }
 
     let version = req.version.as_deref().map(validate_version).transpose()?;

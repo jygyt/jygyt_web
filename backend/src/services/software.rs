@@ -19,7 +19,13 @@ struct PendingFile(Option<std::path::PathBuf>);
 impl Drop for PendingFile {
     fn drop(&mut self) {
         if let Some(path) = self.0.take() {
-            if let Err(e) = std::fs::remove_file(&path) {
+            if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                handle.spawn_blocking(move || {
+                    if let Err(e) = std::fs::remove_file(&path) {
+                        tracing::warn!(?path, "清理未发布的安装包失败: {e}");
+                    }
+                });
+            } else if let Err(e) = std::fs::remove_file(&path) {
                 tracing::warn!(?path, "清理未发布的安装包失败: {e}");
             }
         }

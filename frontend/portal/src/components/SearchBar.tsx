@@ -17,6 +17,12 @@ interface SearchBarProps {
   onSelectSoftware: (app: SoftwareApp) => void;
 }
 
+type NavigableItem =
+  | { kind: 'software'; app: SoftwareApp }
+  | { kind: 'site'; site: NavSite }
+  | { kind: 'suggest'; text: string }
+  | { kind: 'history'; text: string };
+
 export function SearchBar({
   sites,
   software,
@@ -106,6 +112,7 @@ export function SearchBar({
         (s) =>
           s.title.toLowerCase().includes(kw) ||
           s.description.toLowerCase().includes(kw) ||
+          s.url.toLowerCase().includes(kw) ||
           s.tags.some((t) => t.toLowerCase().includes(kw)),
       )
       .slice(0, 6);
@@ -120,10 +127,27 @@ export function SearchBar({
         (a) =>
           a.name.toLowerCase().includes(kw) ||
           a.summary.toLowerCase().includes(kw) ||
+          a.slug.toLowerCase().includes(kw) ||
           a.tags.some((t) => t.toLowerCase().includes(kw)),
       )
       .slice(0, 4);
   }, [enableLocalFilter, query, software]);
+
+  // Unified list for ArrowDown / ArrowUp / Enter keyboard navigation across software, sites, suggestions, and history
+  const navItems = useMemo<NavigableItem[]>(() => {
+    if (!query.trim()) {
+      return searchHistory.map((text) => ({ kind: 'history', text }));
+    }
+    return [
+      ...matchedSoftware.map((app): NavigableItem => ({ kind: 'software', app })),
+      ...matchedSites.map((site): NavigableItem => ({ kind: 'site', site })),
+      ...suggestions.map((text): NavigableItem => ({ kind: 'suggest', text })),
+    ];
+  }, [query, searchHistory, matchedSoftware, matchedSites, suggestions]);
+
+  useEffect(() => {
+    setActiveIdx(-1);
+  }, [query]);
 
   const runSearch = (rawTerm: string) => {
     const term = rawTerm.trim();
@@ -138,21 +162,30 @@ export function SearchBar({
     setFocused(false);
   };
 
-  const showDropdown =
-    focused &&
-    !engineOpen &&
-    (matchedSites.length > 0 ||
-      matchedSoftware.length > 0 ||
-      suggestions.length > 0 ||
-      (!query.trim() && searchHistory.length > 0));
+  const executeItem = (item: NavigableItem) => {
+    if (item.kind === 'software') {
+      onSelectSoftware(item.app);
+      setFocused(false);
+    } else if (item.kind === 'site') {
+      onOpenSite(item.site);
+      setFocused(false);
+    } else {
+      runSearch(item.text);
+    }
+  };
+
+  const showDropdown = focused && !engineOpen && navItems.length > 0;
+  const swOffset = 0;
+  const siteOffset = matchedSoftware.length;
+  const suggestOffset = matchedSoftware.length + matchedSites.length;
 
   return (
     <div ref={wrapperRef} className="relative mx-auto w-full max-w-xl">
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          if (activeIdx >= 0 && suggestions[activeIdx]) {
-            runSearch(suggestions[activeIdx]);
+          if (activeIdx >= 0 && navItems[activeIdx]) {
+            executeItem(navItems[activeIdx]);
           } else {
             runSearch(query);
           }
@@ -179,14 +212,17 @@ export function SearchBar({
           }}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === 'ArrowDown' && suggestions.length > 0) {
+            if (e.key === 'ArrowDown' && navItems.length > 0) {
               e.preventDefault();
-              setActiveIdx((i) => (i + 1) % suggestions.length);
-            } else if (e.key === 'ArrowUp' && suggestions.length > 0) {
+              setFocused(true);
+              setActiveIdx((i) => (i + 1) % navItems.length);
+            } else if (e.key === 'ArrowUp' && navItems.length > 0) {
               e.preventDefault();
-              setActiveIdx((i) => (i <= 0 ? suggestions.length - 1 : i - 1));
+              setFocused(true);
+              setActiveIdx((i) => (i <= 0 ? navItems.length - 1 : i - 1));
             } else if (e.key === 'Escape') {
               setFocused(false);
+              setActiveIdx(-1);
               inputRef.current?.blur();
             }
           }}
@@ -257,8 +293,9 @@ export function SearchBar({
                 站内匹配作品与软件 ({matchedSites.length + matchedSoftware.length})
               </div>
               <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
-                {matchedSoftware.map((app) => {
+                {matchedSoftware.map((app, i) => {
                   const Icon = resolveLucideIcon(app.iconValue);
+                  const isSelected = activeIdx === swOffset + i;
                   return (
                     <button
                       key={`sw-${app.id}`}
@@ -267,7 +304,9 @@ export function SearchBar({
                         onSelectSoftware(app);
                         setFocused(false);
                       }}
-                      className="flex items-center gap-2 rounded-xl px-2.5 py-2 text-left transition-colors hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
+                      className={`flex items-center gap-2 rounded-xl px-2.5 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 ${
+                        isSelected ? 'bg-white/20 ring-1 ring-emerald-400/50' : 'hover:bg-white/15'
+                      }`}
                     >
                       <span
                         className="flex size-7 shrink-0 items-center justify-center rounded-lg text-xs font-semibold text-white"
@@ -295,8 +334,9 @@ export function SearchBar({
                     </button>
                   );
                 })}
-                {matchedSites.map((site) => {
+                {matchedSites.map((site, i) => {
                   const Icon = resolveLucideIcon(site.iconValue);
+                  const isSelected = activeIdx === siteOffset + i;
                   return (
                     <button
                       key={site.id}
@@ -305,7 +345,9 @@ export function SearchBar({
                         onOpenSite(site);
                         setFocused(false);
                       }}
-                      className="flex items-center gap-2 rounded-xl px-2.5 py-2 text-left transition-colors hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
+                      className={`flex items-center gap-2 rounded-xl px-2.5 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 ${
+                        isSelected ? 'bg-white/20 ring-1 ring-emerald-400/50' : 'hover:bg-white/15'
+                      }`}
                     >
                       <span
                         className="flex size-7 shrink-0 items-center justify-center rounded-lg text-xs font-semibold text-white"
@@ -342,7 +384,9 @@ export function SearchBar({
                     type="button"
                     onClick={() => runSearch(text)}
                     className={`flex w-full items-center justify-between gap-2 px-4 py-2 text-left text-sm transition-colors ${
-                      idx === activeIdx ? 'bg-white/15 text-white' : 'text-zinc-200 hover:bg-white/10'
+                      suggestOffset + idx === activeIdx
+                        ? 'bg-white/15 text-white'
+                        : 'text-zinc-200 hover:bg-white/10'
                     }`}
                   >
                     <span className="flex min-w-0 items-center gap-2.5">
@@ -372,12 +416,16 @@ export function SearchBar({
                 </button>
               </div>
               <div className="flex flex-wrap gap-1.5">
-                {searchHistory.map((item) => (
+                {searchHistory.map((item, idx) => (
                   <button
                     key={item}
                     type="button"
                     onClick={() => runSearch(item)}
-                    className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-2.5 py-1 text-xs text-zinc-200 transition-colors hover:bg-white/20"
+                    className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs text-zinc-200 transition-colors ${
+                      activeIdx === idx
+                        ? 'bg-white/25 ring-1 ring-emerald-400/50'
+                        : 'bg-white/10 hover:bg-white/20'
+                    }`}
                   >
                     <Clock className="size-3 text-zinc-400" />
                     {item}

@@ -53,6 +53,8 @@ export function SoftwareReleasesSheet({
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [externalUrl, setExternalUrl] = useState('');
   const [externalFileName, setExternalFileName] = useState('');
+  const [externalSizeMb, setExternalSizeMb] = useState('');
+  const [externalSha256, setExternalSha256] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [progress, setProgress] = useState(0);
   const [copiedId, setCopiedId] = useState<number | null>(null);
@@ -69,6 +71,8 @@ export function SoftwareReleasesSheet({
     setSelectedFile(null);
     setExternalUrl('');
     setExternalFileName('');
+    setExternalSizeMb('');
+    setExternalSha256('');
     setProgress(0);
     setCopiedId(null);
     if (fileInputRef.current) {
@@ -82,6 +86,8 @@ export function SoftwareReleasesSheet({
     setSelectedFile(null);
     setExternalUrl('');
     setExternalFileName('');
+    setExternalSizeMb('');
+    setExternalSha256('');
     setChangelog('');
     setProgress(0);
     if (fileInputRef.current) {
@@ -116,8 +122,20 @@ export function SoftwareReleasesSheet({
         await adminApi.uploadSoftwareRelease(app.id, fd, (p) => setProgress(p));
         toast.success(`版本 ${version} 安装包已上传并自动计算 SHA-256`);
       } else {
-        if (!externalUrl.trim()) {
-          toast.error('请输入外部下载地址');
+        if (!externalUrl.trim() || !/^https?:\/\/.+/i.test(externalUrl.trim())) {
+          toast.error('请输入以 http:// 或 https:// 开头的外部下载地址');
+          setSubmitting(false);
+          return;
+        }
+        const shaClean = externalSha256.trim().toLowerCase();
+        if (shaClean && !/^[0-9a-f]{64}$/.test(shaClean)) {
+          toast.error('SHA-256 需为 64 位十六进制字符串');
+          setSubmitting(false);
+          return;
+        }
+        const parsedMb = externalSizeMb.trim() ? Number(externalSizeMb.trim()) : 0;
+        if (externalSizeMb.trim() && (!Number.isFinite(parsedMb) || parsedMb < 0)) {
+          toast.error('文件大小（MB）格式不正确');
           setSubmitting(false);
           return;
         }
@@ -127,6 +145,8 @@ export function SoftwareReleasesSheet({
           arch,
           externalUrl: externalUrl.trim(),
           fileName: externalFileName.trim() || undefined,
+          fileSize: parsedMb > 0 ? Math.round(parsedMb * 1024 * 1024) : 0,
+          sha256: shaClean || undefined,
           changelog: changelog.trim(),
           isLatest,
         });
@@ -232,6 +252,7 @@ export function SoftwareReleasesSheet({
               <div className="space-y-1.5">
                 <label className="text-xs font-medium text-muted-foreground">版本号 *</label>
                 <Input
+                  maxLength={64}
                   value={version}
                   onChange={(e) => setVersion(e.target.value)}
                   placeholder="v1.0.0"
@@ -296,22 +317,49 @@ export function SoftwareReleasesSheet({
                 </div>
               </div>
             ) : (
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div className="space-y-1.5">
-                  <label className="text-xs font-medium text-muted-foreground">外部下载直链 *</label>
-                  <Input
-                    value={externalUrl}
-                    onChange={(e) => setExternalUrl(e.target.value)}
-                    placeholder="https://github.com/.../releases/download/..."
-                  />
+              <div className="space-y-3">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-muted-foreground">外部下载直链 *</label>
+                    <Input
+                      value={externalUrl}
+                      onChange={(e) => setExternalUrl(e.target.value)}
+                      placeholder="https://github.com/.../releases/download/..."
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-muted-foreground">展示文件名（可选）</label>
+                    <Input
+                      value={externalFileName}
+                      onChange={(e) => setExternalFileName(e.target.value)}
+                      placeholder="App-v1.0.0-win-x64.exe"
+                    />
+                  </div>
                 </div>
-                <div className="space-y-1.5">
-                  <label className="text-xs font-medium text-muted-foreground">展示文件名（可选）</label>
-                  <Input
-                    value={externalFileName}
-                    onChange={(e) => setExternalFileName(e.target.value)}
-                    placeholder="App-v1.0.0-win-x64.exe"
-                  />
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-[140px_minmax(0,1fr)]">
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-muted-foreground">文件大小 MB（可选）</label>
+                    <Input
+                      type="number"
+                      min={0}
+                      step="0.1"
+                      value={externalSizeMb}
+                      onChange={(e) => setExternalSizeMb(e.target.value)}
+                      placeholder="如 24.5"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-muted-foreground">
+                      SHA-256 校验码（可选，64 位十六进制）
+                    </label>
+                    <Input
+                      maxLength={64}
+                      value={externalSha256}
+                      onChange={(e) => setExternalSha256(e.target.value)}
+                      placeholder="选填，便于访客校验安装包完整性"
+                      className="font-mono text-xs"
+                    />
+                  </div>
                 </div>
               </div>
             )}

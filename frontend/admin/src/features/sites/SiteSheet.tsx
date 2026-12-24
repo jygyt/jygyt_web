@@ -11,13 +11,19 @@ import { Input, Textarea } from '@/components/ui/input';
 import { adminApi, type AdminGroupItem, type NavSite } from '@/lib/api';
 import { LUCIDE_ICON_NAMES, resolveLucideIcon } from '@/lib/icons';
 
+const optionalHttpUrl = z
+  .string()
+  .trim()
+  .refine((v) => v === '' || /^https?:\/\/.+/i.test(v), '请输入以 http:// 或 https:// 开头的链接')
+  .default('');
+
 const siteSchema = z.object({
   groupId: z.coerce.number().min(1, '请选择所属分类'),
-  title: z.string().trim().min(1, '请输入站点标题'),
-  description: z.string().default(''),
+  title: z.string().trim().min(1, '请输入站点标题').max(128, '标题不能超过 128 个字符'),
+  description: z.string().max(2000, '简介不能超过 2000 个字符').default(''),
   url: z.string().trim().url('请输入合法的 http/https 链接'),
-  intranetUrl: z.string().default(''),
-  repoUrl: z.string().default(''),
+  intranetUrl: optionalHttpUrl,
+  repoUrl: optionalHttpUrl,
   iconType: z.enum(['image', 'text', 'lucide']).default('text'),
   iconValue: z.string().default(''),
   iconBg: z.string().default('#059669'),
@@ -246,7 +252,7 @@ export function SiteSheet({ open, site, groups, onOpenChange, onSaved }: SiteShe
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1.5">
                   <label className="text-xs font-medium text-muted-foreground">标题 *</label>
-                  <Input placeholder="项目或站点名称" {...form.register('title')} />
+                  <Input maxLength={128} placeholder="项目或站点名称" {...form.register('title')} />
                   {form.formState.errors.title && (
                     <p className="text-xs text-destructive">{form.formState.errors.title.message}</p>
                   )}
@@ -270,6 +276,7 @@ export function SiteSheet({ open, site, groups, onOpenChange, onSaved }: SiteShe
               <div className="space-y-1.5">
                 <label className="text-xs font-medium text-muted-foreground">一句话简介</label>
                 <Textarea
+                  maxLength={2000}
                   placeholder="简要说明项目亮点或用途（悬停与 2×1/2×2 大卡展示）"
                   {...form.register('description')}
                 />
@@ -293,7 +300,19 @@ export function SiteSheet({ open, site, groups, onOpenChange, onSaved }: SiteShe
                 <div className="space-y-1.5">
                   <label className="text-xs font-medium text-muted-foreground">图标类型</label>
                   <select
-                    {...form.register('iconType')}
+                    value={iconType}
+                    onChange={(e) => {
+                      const next = e.target.value as 'image' | 'text' | 'lucide';
+                      const curVal = form.getValues('iconValue');
+                      form.setValue('iconType', next);
+                      if (next === 'lucide' && !LUCIDE_ICON_NAMES.includes(curVal)) {
+                        form.setValue('iconValue', 'Compass');
+                      } else if (next === 'text' && (/^(\/uploads\/|https?:\/\/)/i.test(curVal) || LUCIDE_ICON_NAMES.includes(curVal))) {
+                        form.setValue('iconValue', '');
+                      } else if (next === 'image' && LUCIDE_ICON_NAMES.includes(curVal)) {
+                        form.setValue('iconValue', '');
+                      }
+                    }}
                     className="flex h-9 w-full rounded-md border border-input bg-card px-2.5 text-sm"
                   >
                     <option value="image">图片 / Favicon</option>
@@ -436,10 +455,20 @@ export function SiteSheet({ open, site, groups, onOpenChange, onSaved }: SiteShe
                 <div className="space-y-1.5">
                   <label className="text-xs font-medium text-muted-foreground">内网地址（可选）</label>
                   <Input placeholder="http://192.168.1.10:3000" {...form.register('intranetUrl')} />
+                  {form.formState.errors.intranetUrl && (
+                    <p className="text-xs text-destructive">
+                      {form.formState.errors.intranetUrl.message}
+                    </p>
+                  )}
                 </div>
                 <div className="space-y-1.5">
                   <label className="text-xs font-medium text-muted-foreground">源码仓库（可选）</label>
                   <Input placeholder="https://github.com/..." {...form.register('repoUrl')} />
+                  {form.formState.errors.repoUrl && (
+                    <p className="text-xs text-destructive">
+                      {form.formState.errors.repoUrl.message}
+                    </p>
+                  )}
                 </div>
               </div>
 

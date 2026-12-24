@@ -267,6 +267,7 @@ export function GroupsPage() {
             <div className="space-y-1.5">
               <label className="text-xs font-medium text-muted-foreground">分类名称 *</label>
               <Input
+                maxLength={64}
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="例如：个人作品"

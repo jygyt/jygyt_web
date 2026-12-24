@@ -10,7 +10,7 @@ services:
     volumes:
       - pg_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-nav_user} -d ${POSTGRES_DB:-nav_portal}"]
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -20,6 +20,8 @@ services:
   redis:
     image: redis:7-alpine
     restart: unless-stopped
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD:-nav_dev_redis_password_2026}
     command:
       - redis-server
       - --appendonly
@@ -29,7 +31,7 @@ services:
     volumes:
       - redis_data:/data
     healthcheck:
-      test: ["CMD-SHELL", "REDISCLI_AUTH=${REDIS_PASSWORD:-nav_dev_redis_password_2026} redis-cli ping | grep PONG"]
+      test: ["CMD-SHELL", "redis-cli ping | grep PONG"]
       interval: 5s
       timeout: 3s
       retries: 10
@@ -43,8 +45,15 @@ services:
     restart: unless-stopped
     environment:
       BIND_ADDR: 0.0.0.0:3000
-      DATABASE_URL: postgres://${POSTGRES_USER:-nav_user}:${POSTGRES_PASSWORD:-nav_dev_pg_password_2026}@db:5432/${POSTGRES_DB:-nav_portal}
-      REDIS_URL: redis://:${REDIS_PASSWORD:-nav_dev_redis_password_2026}@redis:6379/0
+      POSTGRES_HOST: db
+      POSTGRES_PORT: "5432"
+      POSTGRES_DB: ${POSTGRES_DB:-nav_portal}
+      POSTGRES_USER: ${POSTGRES_USER:-nav_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-nav_dev_pg_password_2026}
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      REDIS_DB: "0"
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-nav_dev_redis_password_2026}
       SA_TOKEN_STORAGE: ${SA_TOKEN_STORAGE:-redis}
       SA_TOKEN_TIMEOUT_SECS: ${SA_TOKEN_TIMEOUT_SECS:-604800}
       ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
@@ -77,7 +86,7 @@ services:
       dockerfile: Dockerfile
     restart: unless-stopped
     ports:
-      - "${APP_PORT:-8080}:80"
+      - "${APP_BIND:-0.0.0.0}:${APP_PORT:-8080}:80"
     volumes:
       - ./data/uploads:/usr/share/nginx/html/uploads:ro
     depends_on:

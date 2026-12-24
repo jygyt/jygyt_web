@@ -5,11 +5,12 @@ use axum::{
     body::Body,
     extract::{Path, Query, State},
     http::{HeaderMap, HeaderValue, StatusCode, header},
-    response::{IntoResponse, Response},
+    response::Response,
     routing::{get, post},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
 use tokio::fs;
 use tokio_util::io::ReaderStream;
 
@@ -51,7 +52,32 @@ struct BootstrapResponse {
     sites: Vec<NavSite>,
 }
 
-async fn bootstrap(State(state): State<AppState>) -> AppResult<impl IntoResponse> {
+pub fn spawn_activity_retention_loop(pool: sqlx::PgPool) {
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(Duration::from_secs(24 * 3600));
+        loop {
+            interval.tick().await;
+            if let Err(err) =
+                sqlx::query("DELETE FROM portal_activity WHERE day < CURRENT_DATE - 90")
+                    .execute(&pool)
+                    .await
+            {
+                tracing::warn!(error = %err, "failed to prune expired portal_activity rows");
+            }
+        }
+    });
+}
+
+pub fn compute_etag(bytes: &[u8]) -> String {
+    let digest = Sha256::digest(bytes);
+    let hex: String = digest.iter().take(12).map(|b| format!("{b:02x}")).collect();
+    format!("W/\"{hex}\"")
+}
+
+async fn bootstrap(
+    State(state): State<AppState>,
+    req_headers: HeaderMap,
+) -> AppResult<Response> {
     let setting_rows: Vec<(String, Value)> = sqlx::query_as(
         "SELECT key, value FROM site_settings WHERE key IN ('site_profile','default_theme','search_config','clock_config') ORDER BY key",
     )
@@ -90,20 +116,53 @@ async fn bootstrap(State(state): State<AppState>) -> AppResult<impl IntoResponse
         }
     }
 
-    let mut resp_headers = HeaderMap::new();
-    resp_headers.insert(
-        header::CACHE_CONTROL,
-        HeaderValue::from_static("public, max-age=15"),
-    );
-
-    Ok((
-        resp_headers,
-        ApiResponse::ok(BootstrapResponse {
+    let envelope = ApiResponse {
+        code: 0,
+        message: "ok".to_string(),
+        data: BootstrapResponse {
             settings,
             groups,
             sites,
-        }),
-    ))
+        },
+    };
+    let body = serde_json::to_vec(&envelope).map_err(|e| AppError::Internal(e.to_string()))?;
+    let etag = compute_etag(&body);
+
+    if req_headers
+        .get(header::IF_NONE_MATCH)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.trim() == etag)
+    {
+        let mut res = Response::builder()
+            .status(StatusCode::NOT_MODIFIED)
+            .body(Body::empty())
+            .map_err(|e| AppError::Internal(e.to_string()))?;
+        if let Ok(hv) = HeaderValue::from_str(&etag) {
+            res.headers_mut().insert(header::ETAG, hv);
+        }
+        res.headers_mut().insert(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("no-cache"),
+        );
+        return Ok(res);
+    }
+
+    let mut res = Response::builder()
+        .status(StatusCode::OK)
+        .body(Body::from(body))
+        .map_err(|e| AppError::Internal(e.to_string()))?;
+    res.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/json"),
+    );
+    if let Ok(hv) = HeaderValue::from_str(&etag) {
+        res.headers_mut().insert(header::ETAG, hv);
+    }
+    res.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("no-cache"),
+    );
+    Ok(res)
 }
 
 #[derive(Debug, Deserialize)]

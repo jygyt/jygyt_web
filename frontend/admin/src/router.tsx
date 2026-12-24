@@ -25,6 +25,9 @@ const rootRoute = createRootRoute({
 const loginRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/login',
+  validateSearch: (search: Record<string, unknown>): { redirect?: string } => ({
+    ...(typeof search.redirect === 'string' ? { redirect: search.redirect } : {}),
+  }),
   beforeLoad: async () => {
     const user = await adminApi.me();
     if (user) {
@@ -43,7 +46,7 @@ const authLayoutRoute = createRoute({
       const target = location.href;
       throw redirect({
         to: '/login',
-        search: target && target !== '/' && target !== '/admin/' ? { redirect: target } : undefined,
+        search: target && target !== '/' && target !== '/admin/' ? { redirect: target } : {},
       });
     }
     return { user };

@@ -6,6 +6,8 @@ interface TopBarActionsProps {
   softwareActive: boolean;
   softwareCount: number;
   hasIntranet: boolean;
+  minimalMode: boolean;
+  onToggleMinimal: () => void;
   onToggleSoftware: () => void;
   onOpenPrefs: () => void;
 }
@@ -14,11 +16,11 @@ export function TopBarActions({
   softwareActive,
   softwareCount,
   hasIntranet,
+  minimalMode,
+  onToggleMinimal,
   onToggleSoftware,
   onOpenPrefs,
 }: TopBarActionsProps) {
-  const minimalMode = useLocalPrefStore((s) => s.minimalMode);
-  const toggleMinimalMode = useLocalPrefStore((s) => s.toggleMinimalMode);
   const networkMode = useLocalPrefStore((s) => s.networkMode);
   const toggleNetworkMode = useLocalPrefStore((s) => s.toggleNetworkMode);
 
@@ -68,7 +70,7 @@ export function TopBarActions({
       <button
         type="button"
         onClick={() => {
-          toggleMinimalMode();
+          onToggleMinimal();
           toast.success(minimalMode ? '已恢复标准视图' : '已切换为极简模式');
         }}
         aria-label={minimalMode ? '退出极简模式' : '进入极简模式'}
