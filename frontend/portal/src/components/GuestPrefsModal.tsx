@@ -101,7 +101,7 @@ export function GuestPrefsModal({ open, settings, onClose }: GuestPrefsModalProp
               <input
                 type="range"
                 min={0}
-                max={20}
+                max={40}
                 step={1}
                 value={activeBlur}
                 onChange={(e) => setBlurOverride(Number(e.target.value))}
@@ -117,8 +117,8 @@ export function GuestPrefsModal({ open, settings, onClose }: GuestPrefsModalProp
               <input
                 type="range"
                 min={0}
-                max={70}
-                step={2}
+                max={95}
+                step={1}
                 value={Math.round(activeMask * 100)}
                 onChange={(e) => setMaskOpacityOverride(Number(e.target.value) / 100)}
                 className="w-full accent-emerald-400"

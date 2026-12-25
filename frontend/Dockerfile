@@ -15,7 +15,9 @@ COPY admin/ .
 RUN npm run build
 
 FROM nginx:1.27-alpine AS runtime
-COPY nginx.conf /etc/nginx/conf.d/default.conf
+ENV TRUSTED_PROXY_CIDR=127.0.0.1
+ENV NGINX_ENVSUBST_FILTER=^TRUSTED_PROXY_
+COPY nginx.conf /etc/nginx/templates/default.conf.template
 COPY --from=portal-builder /app/portal/dist /usr/share/nginx/html/portal
 COPY --from=admin-builder  /app/admin/dist  /usr/share/nginx/html/admin
 EXPOSE 80

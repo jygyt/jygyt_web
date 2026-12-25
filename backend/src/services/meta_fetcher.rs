@@ -24,6 +24,11 @@ pub struct FetchedMeta {
 
 pub fn validate_http_url(raw: &str, field_name: &str) -> AppResult<String> {
     let trimmed = raw.trim();
+    if trimmed.chars().count() > 2048 {
+        return Err(AppError::BadRequest(format!(
+            "{field_name}长度不能超过 2048 个字符"
+        )));
+    }
     let parsed =
         Url::parse(trimmed).map_err(|_| AppError::BadRequest(format!("{field_name}格式不正确")))?;
     if !matches!(parsed.scheme(), "http" | "https") {
@@ -34,7 +39,10 @@ pub fn validate_http_url(raw: &str, field_name: &str) -> AppResult<String> {
     Ok(trimmed.to_string())
 }
 
-pub fn validate_optional_http_url(raw: Option<String>, field_name: &str) -> AppResult<Option<String>> {
+pub fn validate_optional_http_url(
+    raw: Option<String>,
+    field_name: &str,
+) -> AppResult<Option<String>> {
     match raw {
         Some(v) => {
             let trimmed = v.trim();
@@ -53,13 +61,93 @@ pub fn validate_media_or_http_url(raw: &str, field_name: &str) -> AppResult<Stri
     if trimmed.is_empty() {
         return Ok(String::new());
     }
+    if trimmed.chars().count() > 2048 {
+        return Err(AppError::BadRequest(format!(
+            "{field_name}长度不能超过 2048 个字符"
+        )));
+    }
     if trimmed.starts_with("/uploads/") || trimmed.starts_with("preset:") {
-        if trimmed.contains("..") || trimmed.contains('\\') {
+        if trimmed.contains("..")
+            || trimmed.contains('\\')
+            || trimmed
+                .chars()
+                .any(|c| c.is_control() || matches!(c, '"' | '\'' | '<' | '>' | ' '))
+        {
             return Err(AppError::BadRequest(format!("{field_name}路径不合法")));
         }
         return Ok(trimmed.to_string());
     }
     validate_http_url(trimmed, field_name)
+}
+
+pub fn validate_tags_list(raw: &[String]) -> AppResult<Vec<String>> {
+    let mut clean = Vec::new();
+    for item in raw {
+        let t = item.trim();
+        if t.is_empty() {
+            continue;
+        }
+        if t.chars().count() > 32 {
+            return Err(AppError::BadRequest(
+                "单个标签长度不能超过 32 个字符".into(),
+            ));
+        }
+        if !clean.iter().any(|existing: &String| existing == t) {
+            clean.push(t.to_string());
+        }
+    }
+    if clean.len() > 20 {
+        return Err(AppError::BadRequest("标签数量不能超过 20 个".into()));
+    }
+    Ok(clean)
+}
+
+/// Resolve effective `(icon_type, icon_value)` across partial updates and enforce URL safety
+/// whenever the effective icon type is `"image"`.
+pub fn resolve_and_validate_icon(
+    req_type: Option<String>,
+    req_val: Option<String>,
+    cur_type: &str,
+    cur_val: &str,
+    label: &str,
+) -> AppResult<(String, String)> {
+    let final_type = req_type
+        .map(|s| s.trim().to_string())
+        .unwrap_or_else(|| cur_type.to_string());
+    if !matches!(final_type.as_str(), "image" | "text" | "lucide") {
+        return Err(AppError::BadRequest("无效的图标类型".into()));
+    }
+
+    let raw_val = req_val.unwrap_or_else(|| cur_val.to_string());
+    let trimmed = raw_val.trim();
+
+    let final_val = match final_type.as_str() {
+        "image" => {
+            if trimmed.is_empty() {
+                String::new()
+            } else {
+                validate_media_or_http_url(trimmed, label)?
+            }
+        }
+        "lucide" => {
+            if trimmed.chars().count() > 128 {
+                return Err(AppError::BadRequest(format!(
+                    "{label}名称不能超过 128 个字符"
+                )));
+            }
+            trimmed.to_string()
+        }
+        _ => {
+            if trimmed.chars().count() > 32 {
+                return Err(AppError::BadRequest(format!(
+                    "{label}文字不能超过 32 个字符"
+                )));
+            }
+            trimmed.to_string()
+        }
+    };
+
+    Ok((final_type, final_val))
 }
 
 pub fn is_safe_ip(ip: IpAddr) -> bool {
@@ -156,10 +244,11 @@ pub fn build_pinned_client(
         .redirect(reqwest::redirect::Policy::none())
         .timeout(timeout);
 
-    if let Some(host) = url.host_str() {
-        if host.parse::<IpAddr>().is_err() && !addrs.is_empty() {
-            builder = builder.resolve_to_addrs(host, addrs);
-        }
+    if let Some(host) = url.host_str()
+        && host.parse::<IpAddr>().is_err()
+        && !addrs.is_empty()
+    {
+        builder = builder.resolve_to_addrs(host, addrs);
     }
 
     builder
@@ -167,10 +256,7 @@ pub fn build_pinned_client(
         .map_err(|e| AppError::Internal(format!("构建安全请求客户端失败: {e}")))
 }
 
-pub async fn safe_get_bytes(
-    raw_url: &str,
-    max_bytes: usize,
-) -> AppResult<(Url, String, Vec<u8>)> {
+pub async fn safe_get_bytes(raw_url: &str, max_bytes: usize) -> AppResult<(Url, String, Vec<u8>)> {
     let (mut current, mut addrs) = validate_public_url(raw_url).await?;
 
     for _ in 0..=MAX_REDIRECTS {
@@ -181,19 +267,19 @@ pub async fn safe_get_bytes(
             .await
             .map_err(|e| AppError::BadRequest(format!("请求目标站点失败: {e}")))?;
 
-        if resp.status().is_redirection() {
-            if let Some(loc) = resp.headers().get(reqwest::header::LOCATION) {
-                let loc_str = loc
-                    .to_str()
-                    .map_err(|_| AppError::BadRequest("无效的重定向地址".into()))?;
-                let next = current
-                    .join(loc_str)
-                    .map_err(|_| AppError::BadRequest("无法解析重定向地址".into()))?;
-                let (validated_url, validated_addrs) = validate_public_url(next.as_str()).await?;
-                current = validated_url;
-                addrs = validated_addrs;
-                continue;
-            }
+        if resp.status().is_redirection()
+            && let Some(loc) = resp.headers().get(reqwest::header::LOCATION)
+        {
+            let loc_str = loc
+                .to_str()
+                .map_err(|_| AppError::BadRequest("无效的重定向地址".into()))?;
+            let next = current
+                .join(loc_str)
+                .map_err(|_| AppError::BadRequest("无法解析重定向地址".into()))?;
+            let (validated_url, validated_addrs) = validate_public_url(next.as_str()).await?;
+            current = validated_url;
+            addrs = validated_addrs;
+            continue;
         }
 
         if !resp.status().is_success() {
@@ -210,13 +296,12 @@ pub async fn safe_get_bytes(
             .unwrap_or("")
             .to_lowercase();
 
-        if let Some(len) = resp.content_length() {
-            if len as usize > max_bytes {
-                return Err(AppError::BadRequest("目标响应体积超出安全限制".into()));
-            }
+        if let Some(len) = resp.content_length()
+            && len as usize > max_bytes
+        {
+            return Err(AppError::BadRequest("目标响应体积超出安全限制".into()));
         }
 
-        // Stream chunks and abort immediately if chunked responses exceed max_bytes.
         let mut buf = Vec::with_capacity(
             resp.content_length()
                 .map(|l| (l as usize).min(max_bytes))
@@ -269,15 +354,14 @@ pub async fn fetch_site_meta(upload_dir: &Path, raw_url: &str) -> AppResult<Fetc
         if let Ok(sel) = Selector::parse("link[rel]") {
             for el in doc.select(&sel) {
                 let rel = el.value().attr("rel").unwrap_or("").to_lowercase();
-                if rel.contains("icon") {
-                    if let Some(href) = el.value().attr("href") {
-                        if let Ok(resolved) = final_url.join(href.trim()) {
-                            if rel.contains("apple-touch-icon") {
-                                candidates.insert(0, resolved.to_string());
-                            } else {
-                                candidates.push(resolved.to_string());
-                            }
-                        }
+                if rel.contains("icon")
+                    && let Some(href) = el.value().attr("href")
+                    && let Ok(resolved) = final_url.join(href.trim())
+                {
+                    if rel.contains("apple-touch-icon") {
+                        candidates.insert(0, resolved.to_string());
+                    } else {
+                        candidates.push(resolved.to_string());
                     }
                 }
             }
@@ -290,16 +374,16 @@ pub async fn fetch_site_meta(upload_dir: &Path, raw_url: &str) -> AppResult<Fetc
 
     let mut saved_icon = None;
     for icon_url in icon_candidates.into_iter().take(4) {
-        if let Ok((_u, ct, data)) = safe_get_bytes(&icon_url, MAX_ICON_BYTES).await {
-            if let Some(ext) = detect_safe_image_ext(&data, &ct) {
-                let dir = upload_dir.join("icons");
-                if fs::create_dir_all(&dir).await.is_ok() {
-                    let filename = format!("{}.{}", Uuid::new_v4(), ext);
-                    let dest = dir.join(&filename);
-                    if fs::write(&dest, &data).await.is_ok() {
-                        saved_icon = Some(format!("/uploads/icons/{filename}"));
-                        break;
-                    }
+        if let Ok((_u, ct, data)) = safe_get_bytes(&icon_url, MAX_ICON_BYTES).await
+            && let Some(ext) = detect_safe_image_ext(&data, &ct)
+        {
+            let dir = upload_dir.join("icons");
+            if fs::create_dir_all(&dir).await.is_ok() {
+                let filename = format!("{}.{}", Uuid::new_v4(), ext);
+                let dest = dir.join(&filename);
+                if fs::write(&dest, &data).await.is_ok() {
+                    saved_icon = Some(format!("/uploads/icons/{filename}"));
+                    break;
                 }
             }
         }
@@ -315,7 +399,10 @@ pub async fn fetch_site_meta(upload_dir: &Path, raw_url: &str) -> AppResult<Fetc
 fn has_svg_event_handler(lower: &str) -> bool {
     let bytes = lower.as_bytes();
     for i in 0..bytes.len().saturating_sub(4) {
-        let prev_is_boundary = i == 0 || bytes[i - 1].is_ascii_whitespace() || bytes[i - 1] == b'/' || bytes[i - 1] == b'<';
+        let prev_is_boundary = i == 0
+            || bytes[i - 1].is_ascii_whitespace()
+            || bytes[i - 1] == b'/'
+            || bytes[i - 1] == b'<';
         if prev_is_boundary && bytes[i] == b'o' && bytes[i + 1] == b'n' {
             let mut j = i + 2;
             while j < bytes.len() && bytes[j].is_ascii_alphabetic() {
@@ -347,25 +434,25 @@ pub fn detect_safe_image_ext(bytes: &[u8], content_type: &str) -> Option<&'stati
     }
 
     // SVG 无二进制魔数，做文本与主动内容安全校验
-    if content_type.contains("svg") || bytes.len() < 256 * 1024 {
-        if let Ok(text) = std::str::from_utf8(bytes) {
-            let trimmed = text.trim_start();
-            let lower = trimmed.to_lowercase();
-            let dangerous = lower.contains("<script")
-                || lower.contains("javascript:")
-                || lower.contains("vbscript:")
-                || lower.contains("<foreignobject")
-                || lower.contains("<iframe")
-                || lower.contains("<object")
-                || lower.contains("<embed")
-                || lower.contains("data:text/html")
-                || has_svg_event_handler(&lower);
-            if (trimmed.starts_with("<svg") || trimmed.starts_with("<?xml"))
-                && lower.contains("<svg")
-                && !dangerous
-            {
-                return Some("svg");
-            }
+    if (content_type.contains("svg") || bytes.len() < 256 * 1024)
+        && let Ok(text) = std::str::from_utf8(bytes)
+    {
+        let trimmed = text.trim_start();
+        let lower = trimmed.to_lowercase();
+        let dangerous = lower.contains("<script")
+            || lower.contains("javascript:")
+            || lower.contains("vbscript:")
+            || lower.contains("<foreignobject")
+            || lower.contains("<iframe")
+            || lower.contains("<object")
+            || lower.contains("<embed")
+            || lower.contains("data:text/html")
+            || has_svg_event_handler(&lower);
+        if (trimmed.starts_with("<svg") || trimmed.starts_with("<?xml"))
+            && lower.contains("<svg")
+            && !dangerous
+        {
+            return Some("svg");
         }
     }
 
@@ -396,7 +483,10 @@ mod tests {
         let xss_onload = b"<svg onload='alert(1)'><circle r='4'/></svg>";
         let xss_href = b"<svg><a href='javascript:alert(1)'>x</a></svg>";
         let xss_foreign = b"<svg><foreignObject><body></body></foreignObject></svg>";
-        assert_eq!(detect_safe_image_ext(safe_svg, "image/svg+xml"), Some("svg"));
+        assert_eq!(
+            detect_safe_image_ext(safe_svg, "image/svg+xml"),
+            Some("svg")
+        );
         assert_eq!(detect_safe_image_ext(xss_script, "image/svg+xml"), None);
         assert_eq!(detect_safe_image_ext(xss_onload, "image/svg+xml"), None);
         assert_eq!(detect_safe_image_ext(xss_href, "image/svg+xml"), None);
@@ -408,6 +498,7 @@ mod tests {
         assert!(validate_http_url("https://example.com/a", "链接").is_ok());
         assert!(validate_http_url("javascript:alert(1)", "链接").is_err());
         assert!(validate_media_or_http_url("/uploads/icons/a.png", "图标").is_ok());
+        assert!(validate_media_or_http_url("/uploads/screenshots/a.png", "截图").is_ok());
         assert!(validate_media_or_http_url("preset:dune", "壁纸").is_ok());
         assert!(validate_media_or_http_url("/uploads/../etc/passwd", "图标").is_err());
         assert!(validate_media_or_http_url("javascript:alert(1)", "图标").is_err());

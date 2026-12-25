@@ -1,3 +1,5 @@
+import { queryClient } from './queryClient';
+
 export interface ApiResponse<T> {
   code: number;
   message: string;
@@ -99,6 +101,8 @@ export interface SoftwareRelease {
   id: number;
   appId: number;
   version: string;
+  versionCode: number | null;
+  channel: 'stable' | 'beta';
   platform: 'windows' | 'macos' | 'linux' | 'android' | 'ios' | 'all';
   arch: string;
   sourceType: 'local' | 'external';
@@ -109,6 +113,9 @@ export interface SoftwareRelease {
   changelog: string;
   downloadCount: number;
   isLatest: boolean;
+  updateEnabled: boolean;
+  forceUpdate: boolean;
+  minSupportedCode: number | null;
   isVisible: boolean;
   createdAt: string;
   updatedAt: string;
@@ -119,6 +126,7 @@ export interface SoftwareApp {
   id: number;
   slug: string;
   name: string;
+  packageName: string | null;
   summary: string;
   description: string;
   iconType: 'image' | 'text' | 'lucide';
@@ -136,6 +144,40 @@ export interface SoftwareApp {
   releases: SoftwareRelease[];
 }
 
+export interface CheckUpdateResult {
+  hasUpdate: boolean;
+  forceUpdate: boolean;
+  channel: 'stable' | 'beta';
+  latestVersion: string | null;
+  versionCode: number | null;
+  minSupportedCode: number | null;
+  platform: string | null;
+  arch: string | null;
+  releaseId: number | null;
+  fileName: string | null;
+  fileSize: number | null;
+  sha256: string | null;
+  changelog: string | null;
+  downloadPath: string | null;
+  publishedAt: string | null;
+}
+
+export interface PublishTokenInfo {
+  id: number;
+  name: string;
+  appId: number | null;
+  appName: string | null;
+  tokenPrefix: string;
+  lastUsedAt: string | null;
+  expiresAt: string | null;
+  isRevoked: boolean;
+  createdAt: string;
+}
+
+export interface CreatedPublishToken extends PublishTokenInfo {
+  token: string;
+}
+
 export type SettingsMap = Record<string, Record<string, unknown>>;
 
 export class ApiError extends Error {
@@ -146,6 +188,14 @@ export class ApiError extends Error {
     super(message);
     this.status = status;
     this.code = code;
+  }
+}
+
+function redirectToLogin() {
+  queryClient.setQueryData(['auth-me'], null);
+  if (!window.location.pathname.endsWith('/login')) {
+    const current = `${window.location.pathname}${window.location.search}`;
+    window.location.assign(`/admin/login?redirect=${encodeURIComponent(current)}`);
   }
 }
 
@@ -161,10 +211,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   });
 
   if (res.status === 401) {
-    if (!window.location.pathname.endsWith('/login')) {
-      const current = `${window.location.pathname}${window.location.search}`;
-      window.location.assign(`/admin/login?redirect=${encodeURIComponent(current)}`);
-    }
+    redirectToLogin();
     throw new ApiError(401, 40101, '登录已过期，请重新登录');
   }
 
@@ -183,23 +230,41 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const adminApi = {
   // Auth
-  login: (username: string, password: string) =>
-    request<{ tokenName: string; tokenValue: string; user: UserProfile }>('/api/auth/login', {
+  login: async (username: string, password: string) => {
+    const res = await request<{ user: UserProfile }>('/api/auth/login', {
       method: 'POST',
       body: JSON.stringify({ username, password }),
-    }),
-  logout: () => request<boolean>('/api/auth/logout', { method: 'POST' }),
+    });
+    queryClient.setQueryData(['auth-me'], res.user);
+    return res;
+  },
+  logout: async () => {
+    try {
+      return await request<boolean>('/api/auth/logout', { method: 'POST' });
+    } finally {
+      queryClient.setQueryData(['auth-me'], null);
+    }
+  },
   me: async (): Promise<UserProfile | null> => {
     const res = await fetch('/api/auth/me', { credentials: 'include' });
     if (res.status === 401 || !res.ok) return null;
     const json = (await res.json()) as ApiResponse<UserProfile>;
     return json.code === 0 ? json.data : null;
   },
-  changePassword: (oldPassword: string, newPassword: string) =>
-    request<boolean>('/api/auth/password', {
+  meCached: (): Promise<UserProfile | null> =>
+    queryClient.fetchQuery({
+      queryKey: ['auth-me'],
+      queryFn: () => adminApi.me(),
+      staleTime: 60_000,
+    }),
+  changePassword: async (oldPassword: string, newPassword: string) => {
+    const ok = await request<boolean>('/api/auth/password', {
       method: 'PUT',
       body: JSON.stringify({ oldPassword, newPassword }),
-    }),
+    });
+    queryClient.setQueryData(['auth-me'], null);
+    return ok;
+  },
 
   // Dashboard
   activity: () =>
@@ -290,6 +355,11 @@ export const adminApi = {
 
   // Software Apps & Releases
   listSoftware: () => request<SoftwareApp[]>('/api/admin/software'),
+  reorderSoftware: (ids: number[]) =>
+    request<boolean>('/api/admin/software/reorder', {
+      method: 'PUT',
+      body: JSON.stringify({ ids }),
+    }),
   listSoftwareLinks: (appId: number) => request<string[]>(`/api/admin/software/${appId}/links`),
   deleteSoftwareLink: (appId: number, slug: string) =>
     request<boolean>(`/api/admin/software/${appId}/links/${encodeURIComponent(slug)}`, {
@@ -316,23 +386,96 @@ export const adminApi = {
     }),
   deleteRelease: (releaseId: number) =>
     request<boolean>(`/api/admin/software/releases/${releaseId}`, { method: 'DELETE' }),
+  promoteRelease: (
+    releaseId: number,
+    body?: {
+      updateEnabled?: boolean;
+      forceUpdate?: boolean;
+      minSupportedCode?: number | null;
+      clearMinSupportedCode?: boolean;
+    },
+  ) =>
+    request<SoftwareRelease>(`/api/admin/software/releases/${releaseId}/promote`, {
+      method: 'POST',
+      body: JSON.stringify(body ?? {}),
+    }),
+  checkPublicUpdate: async (
+    slug: string,
+    params: {
+      platform: string;
+      versionCode: number;
+      arch?: string;
+      channel?: 'stable' | 'beta';
+    },
+  ): Promise<CheckUpdateResult> => {
+    const sp = new URLSearchParams();
+    sp.set('platform', params.platform);
+    sp.set('versionCode', String(params.versionCode));
+    if (params.arch && params.arch.trim()) sp.set('arch', params.arch.trim());
+    if (params.channel) sp.set('channel', params.channel);
+
+    const res = await fetch(
+      `/api/public/software/${encodeURIComponent(slug)}/check-update?${sp.toString()}`,
+      { cache: 'no-store' },
+    );
+    let json: ApiResponse<CheckUpdateResult> | null = null;
+    try {
+      json = (await res.json()) as ApiResponse<CheckUpdateResult>;
+    } catch {
+      throw new ApiError(res.status, res.status, `请求失败 (${res.status})`);
+    }
+    if (!res.ok || json.code !== 0) {
+      throw new ApiError(res.status, json.code, json.message || `请求失败 (${res.status})`);
+    }
+    return json.data;
+  },
+
+  // Publish Tokens (CI / Script Releases)
+  listPublishTokens: () => request<PublishTokenInfo[]>('/api/admin/publish-tokens'),
+  createPublishToken: (body: {
+    name: string;
+    appId?: number | null;
+    expiresInDays?: number | null;
+  }) =>
+    request<CreatedPublishToken>('/api/admin/publish-tokens', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  revokePublishToken: (id: number) =>
+    request<boolean>(`/api/admin/publish-tokens/${id}`, { method: 'DELETE' }),
   uploadSoftwareRelease: (
     appId: number,
     formData: FormData,
     onProgress?: (percent: number) => void,
+    signal?: AbortSignal,
   ): Promise<SoftwareRelease> =>
     new Promise((resolve, reject) => {
       const xhr = new XMLHttpRequest();
       xhr.open('POST', `/api/admin/software/${appId}/releases/upload`);
       xhr.withCredentials = true;
+
+      const handleAbort = () => xhr.abort();
+      if (signal) {
+        if (signal.aborted) {
+          reject(new Error('上传已取消'));
+          return;
+        }
+        signal.addEventListener('abort', handleAbort, { once: true });
+      }
+
+      const cleanup = () => {
+        if (signal) signal.removeEventListener('abort', handleAbort);
+      };
+
       xhr.upload.onprogress = (evt) => {
         if (evt.lengthComputable && onProgress) {
           onProgress(Math.round((evt.loaded / evt.total) * 100));
         }
       };
       xhr.onload = () => {
+        cleanup();
         if (xhr.status === 401) {
-          window.location.assign('/admin/login');
+          redirectToLogin();
           reject(new ApiError(401, 40101, '登录已过期，请重新登录'));
           return;
         }
@@ -347,7 +490,14 @@ export const adminApi = {
           reject(new ApiError(xhr.status, xhr.status, `上传失败 (${xhr.status})`));
         }
       };
-      xhr.onerror = () => reject(new Error('网络错误，上传中断'));
+      xhr.onabort = () => {
+        cleanup();
+        reject(new Error('上传已取消'));
+      };
+      xhr.onerror = () => {
+        cleanup();
+        reject(new Error('网络错误，上传中断'));
+      };
       xhr.send(formData);
     }),
 };

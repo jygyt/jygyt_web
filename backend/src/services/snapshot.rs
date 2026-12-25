@@ -6,7 +6,133 @@ use sqlx::PgPool;
 
 use crate::error::{AppError, AppResult};
 use crate::models::{BackupPayload, NavGroup, NavSite, NavSnapshot, NavSnapshotSummary};
-use crate::services::meta_fetcher::{validate_http_url, validate_media_or_http_url};
+use crate::services::meta_fetcher::{
+    resolve_and_validate_icon, validate_http_url, validate_media_or_http_url, validate_tags_list,
+};
+
+pub const ALLOWED_SETTINGS_KEYS: &[&str] = &[
+    "site_profile",
+    "default_theme",
+    "clock_config",
+    "search_config",
+    "health_check",
+];
+
+pub fn validate_settings_map(payload: &Map<String, Value>, allow_empty: bool) -> AppResult<()> {
+    if !allow_empty && payload.is_empty() {
+        return Err(AppError::BadRequest("设置内容不能为空".into()));
+    }
+    for (key, value) in payload {
+        if !ALLOWED_SETTINGS_KEYS.contains(&key.as_str()) {
+            return Err(AppError::BadRequest(format!("不支持的设置项: {key}")));
+        }
+        if !value.is_object() {
+            return Err(AppError::BadRequest(format!(
+                "设置项 {key} 必须为 JSON 对象"
+            )));
+        }
+    }
+
+    if let Some(profile) = payload.get("site_profile").and_then(Value::as_object) {
+        for (field, label, max_chars) in [
+            ("title", "网站标题", 128usize),
+            ("subtitle", "副标题", 255),
+            ("intro", "个人介绍", 4000),
+            ("icp", "ICP 备案号", 128),
+            ("email", "联系邮箱", 128),
+            ("footerNote", "页脚备注", 255),
+            ("keywords", "搜索关键词", 255),
+            ("modules", "自定义模块顺序", 64),
+        ] {
+            if let Some(s) = profile.get(field).and_then(Value::as_str)
+                && s.chars().count() > max_chars
+            {
+                return Err(AppError::BadRequest(format!(
+                    "{label}长度不能超过 {max_chars} 个字符"
+                )));
+            }
+        }
+
+        if let Some(layout) = profile.get("layout").and_then(Value::as_str)
+            && !matches!(layout, "navigation" | "portfolio" | "software" | "custom")
+        {
+            return Err(AppError::BadRequest("不支持的首页布局模式".into()));
+        }
+        if let Some(gh) = profile
+            .get("github")
+            .and_then(Value::as_str)
+            .filter(|s| !s.trim().is_empty())
+        {
+            validate_http_url(gh, "GitHub 主页")?;
+        }
+        for (k, label) in [("favicon", "网站图标地址"), ("shareImage", "分享封面地址")]
+        {
+            if let Some(u) = profile
+                .get(k)
+                .and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty())
+            {
+                validate_media_or_http_url(u, label)?;
+            }
+        }
+    }
+
+    if let Some(theme) = payload.get("default_theme").and_then(Value::as_object) {
+        if let Some(wp) = theme
+            .get("wallpaperUrl")
+            .and_then(Value::as_str)
+            .filter(|s| !s.trim().is_empty())
+        {
+            validate_media_or_http_url(wp, "默认壁纸地址")?;
+        }
+        if let Some(cols) = theme.get("columns").and_then(Value::as_i64)
+            && !(4..=10).contains(&cols)
+        {
+            return Err(AppError::BadRequest("桌面默认列数需在 4 至 10 之间".into()));
+        }
+        if let Some(size) = theme.get("iconSize").and_then(Value::as_i64)
+            && !(32..=128).contains(&size)
+        {
+            return Err(AppError::BadRequest(
+                "图标尺寸需在 32 至 128 像素之间".into(),
+            ));
+        }
+        if let Some(radius) = theme.get("iconRadius").and_then(Value::as_i64)
+            && !(0..=64).contains(&radius)
+        {
+            return Err(AppError::BadRequest("图标圆角需在 0 至 64 像素之间".into()));
+        }
+        if let Some(blur) = theme.get("blur").and_then(Value::as_i64)
+            && !(0..=40).contains(&blur)
+        {
+            return Err(AppError::BadRequest("壁纸模糊度需在 0 至 40 之间".into()));
+        }
+        if let Some(opacity) = theme.get("maskOpacity").and_then(Value::as_f64)
+            && !(0.0..=0.95).contains(&opacity)
+        {
+            return Err(AppError::BadRequest("遮罩透明度需在 0 至 0.95 之间".into()));
+        }
+    }
+
+    if let Some(hc) = payload.get("health_check").and_then(Value::as_object) {
+        if let Some(interval) = hc.get("intervalSeconds").and_then(Value::as_i64)
+            && !(60..=86_400).contains(&interval)
+        {
+            return Err(AppError::BadRequest(
+                "探活间隔需在 60 至 86400 秒之间".into(),
+            ));
+        }
+        if let Some(timeout) = hc.get("timeoutMs").and_then(Value::as_i64)
+            && !(1000..=15_000).contains(&timeout)
+        {
+            return Err(AppError::BadRequest(
+                "探活超时需在 1000 至 15000 毫秒之间".into(),
+            ));
+        }
+    }
+
+    Ok(())
+}
 
 pub async fn build_backup_payload(pool: &PgPool) -> AppResult<BackupPayload> {
     let mut tx = pool.begin().await?;
@@ -20,7 +146,7 @@ pub async fn build_backup_payload(pool: &PgPool) -> AppResult<BackupPayload> {
 
 pub async fn begin_change(pool: &PgPool) -> AppResult<sqlx::Transaction<'_, sqlx::Postgres>> {
     let mut tx = pool.begin().await?;
-    // Serialize navigation writers before capturing a consistent snapshot.
+    // Serialize navigation, settings, software, and media writers.
     sqlx::query("SELECT pg_advisory_xact_lock(7713101)")
         .execute(&mut *tx)
         .await?;
@@ -65,7 +191,6 @@ pub async fn record_snapshot(
     let payload_json =
         serde_json::to_value(&payload).map_err(|e| AppError::Internal(e.to_string()))?;
 
-    // Clamp summary to fit nav_snapshots.summary VARCHAR(128) cleanly even for long site titles.
     let raw_summary = summary.into();
     let safe_summary: String = raw_summary.chars().take(120).collect();
 
@@ -76,7 +201,6 @@ pub async fn record_snapshot(
         .execute(&mut *pool)
         .await?;
 
-    // 仅保留最近 10 条快照
     sqlx::query(
         r#"
         DELETE FROM nav_snapshots
@@ -131,20 +255,36 @@ pub fn validate_backup_payload(payload: &BackupPayload) -> AppResult<()> {
         return Err(AppError::BadRequest("不支持的备份文件版本".into()));
     }
 
+    validate_settings_map(&payload.settings, true)?;
+
     let mut group_ids = HashSet::new();
     for g in &payload.groups {
-        if g.name.trim().is_empty() {
-            return Err(AppError::BadRequest("备份中存在空名称分类".into()));
+        let name_len = g.name.trim().chars().count();
+        if name_len == 0 || name_len > 64 {
+            return Err(AppError::BadRequest(
+                "备份中的分类名称长度须在 1 至 64 个字符之间".into(),
+            ));
+        }
+        if g.icon.chars().count() > 128 {
+            return Err(AppError::BadRequest(
+                "备份中的分类图标名称不能超过 128 个字符".into(),
+            ));
         }
         if !group_ids.insert(g.id) {
-            return Err(AppError::BadRequest(format!("备份中存在重复的分类 ID: {}", g.id)));
+            return Err(AppError::BadRequest(format!(
+                "备份中存在重复的分类 ID: {}",
+                g.id
+            )));
         }
     }
 
     let mut site_ids = HashSet::new();
     for s in &payload.sites {
         if !site_ids.insert(s.id) {
-            return Err(AppError::BadRequest(format!("备份中存在重复的站点 ID: {}", s.id)));
+            return Err(AppError::BadRequest(format!(
+                "备份中存在重复的站点 ID: {}",
+                s.id
+            )));
         }
         if !group_ids.contains(&s.group_id) {
             return Err(AppError::BadRequest(format!(
@@ -152,50 +292,73 @@ pub fn validate_backup_payload(payload: &BackupPayload) -> AppResult<()> {
                 s.title, s.group_id
             )));
         }
-        if s.title.trim().is_empty() {
-            return Err(AppError::BadRequest("备份中存在空标题站点".into()));
+        let title_len = s.title.trim().chars().count();
+        if title_len == 0 || title_len > 128 {
+            return Err(AppError::BadRequest(
+                "备份中的站点标题长度须在 1 至 128 个字符之间".into(),
+            ));
+        }
+        if s.description.chars().count() > 2000 {
+            return Err(AppError::BadRequest(format!(
+                "站点「{}」简介超过 2000 字符限制",
+                s.title
+            )));
+        }
+        if s.icon_bg.chars().count() > 32 {
+            return Err(AppError::BadRequest(format!(
+                "站点「{}」图标底色超过 32 字符限制",
+                s.title
+            )));
         }
         validate_http_url(&s.url, &format!("站点「{}」链接", s.title))?;
-        if let Some(intra) = &s.intranet_url {
-            if !intra.trim().is_empty() {
-                validate_http_url(intra, &format!("站点「{}」内网链接", s.title))?;
-            }
+        if let Some(intra) = &s.intranet_url
+            && !intra.trim().is_empty()
+        {
+            validate_http_url(intra, &format!("站点「{}」内网链接", s.title))?;
         }
-        if let Some(repo) = &s.repo_url {
-            if !repo.trim().is_empty() {
-                validate_http_url(repo, &format!("站点「{}」仓库链接", s.title))?;
-            }
+        if let Some(repo) = &s.repo_url
+            && !repo.trim().is_empty()
+        {
+            validate_http_url(repo, &format!("站点「{}」仓库链接", s.title))?;
         }
-        if !matches!(s.icon_type.as_str(), "image" | "text" | "lucide") {
-            return Err(AppError::BadRequest(format!("站点「{}」图标类型无效", s.title)));
-        }
-        if s.icon_type == "image" && !s.icon_value.trim().is_empty() {
-            validate_media_or_http_url(&s.icon_value, &format!("站点「{}」图标地址", s.title))?;
-        }
+        resolve_and_validate_icon(
+            Some(s.icon_type.clone()),
+            Some(s.icon_value.clone()),
+            &s.icon_type,
+            &s.icon_value,
+            &format!("站点「{}」图标", s.title),
+        )?;
+        let tag_arr = s
+            .tags
+            .as_array()
+            .ok_or_else(|| AppError::BadRequest(format!("站点「{}」标签必须为数组", s.title)))?;
+        let tag_strings: Vec<String> = tag_arr
+            .iter()
+            .map(|v| {
+                v.as_str()
+                    .map(ToString::to_string)
+                    .ok_or_else(|| AppError::BadRequest(format!("站点「{}」标签格式无效", s.title)))
+            })
+            .collect::<AppResult<Vec<String>>>()?;
+        validate_tags_list(&tag_strings)?;
+
         if !matches!(s.card_size.as_str(), "1x1" | "2x1" | "2x2") {
-            return Err(AppError::BadRequest(format!("站点「{}」卡片规格无效", s.title)));
+            return Err(AppError::BadRequest(format!(
+                "站点「{}」卡片规格无效",
+                s.title
+            )));
         }
         if !matches!(s.open_mode.as_str(), "new_tab" | "current" | "iframe") {
-            return Err(AppError::BadRequest(format!("站点「{}」打开方式无效", s.title)));
+            return Err(AppError::BadRequest(format!(
+                "站点「{}」打开方式无效",
+                s.title
+            )));
         }
         if !matches!(s.health_status.as_str(), "up" | "down" | "unknown") {
-            return Err(AppError::BadRequest(format!("站点「{}」探活状态无效", s.title)));
-        }
-    }
-
-    if let Some(profile) = payload.settings.get("site_profile").and_then(Value::as_object) {
-        if let Some(gh) = profile.get("github").and_then(Value::as_str).filter(|s| !s.trim().is_empty()) {
-            validate_http_url(gh, "GitHub 主页")?;
-        }
-        for (k, label) in [("favicon", "网站图标地址"), ("shareImage", "分享封面地址")] {
-            if let Some(u) = profile.get(k).and_then(Value::as_str).filter(|s| !s.trim().is_empty()) {
-                validate_media_or_http_url(u, label)?;
-            }
-        }
-    }
-    if let Some(theme) = payload.settings.get("default_theme").and_then(Value::as_object) {
-        if let Some(wp) = theme.get("wallpaperUrl").and_then(Value::as_str).filter(|s| !s.trim().is_empty()) {
-            validate_media_or_http_url(wp, "默认壁纸地址")?;
+            return Err(AppError::BadRequest(format!(
+                "站点「{}」探活状态无效",
+                s.title
+            )));
         }
     }
 
@@ -208,16 +371,12 @@ pub async fn restore_from_payload(
 ) -> AppResult<()> {
     validate_backup_payload(payload)?;
 
-    sqlx::query("DELETE FROM nav_sites").execute(&mut *tx).await?;
-    sqlx::query("DELETE FROM nav_groups").execute(&mut *tx).await?;
-
-    if !payload.settings.is_empty() {
-        let keys: Vec<String> = payload.settings.keys().cloned().collect();
-        sqlx::query("DELETE FROM site_settings WHERE NOT (key = ANY($1))")
-            .bind(&keys)
-            .execute(&mut *tx)
-            .await?;
-    }
+    sqlx::query("DELETE FROM nav_sites")
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("DELETE FROM nav_groups")
+        .execute(&mut *tx)
+        .await?;
 
     for (key, value) in &payload.settings {
         sqlx::query(
@@ -234,8 +393,8 @@ pub async fn restore_from_payload(
             "INSERT INTO nav_groups (id, name, icon, sort_order, is_visible) VALUES ($1, $2, $3, $4, $5)",
         )
         .bind(g.id)
-        .bind(&g.name)
-        .bind(&g.icon)
+        .bind(g.name.trim())
+        .bind(g.icon.trim())
         .bind(g.sort_order)
         .bind(g.is_visible)
         .execute(&mut *tx)
@@ -257,14 +416,14 @@ pub async fn restore_from_payload(
         )
         .bind(s.id)
         .bind(s.group_id)
-        .bind(&s.title)
+        .bind(s.title.trim())
         .bind(&s.description)
-        .bind(&s.url)
+        .bind(s.url.trim())
         .bind(&s.intranet_url)
         .bind(&s.repo_url)
         .bind(&s.icon_type)
         .bind(&s.icon_value)
-        .bind(&s.icon_bg)
+        .bind(s.icon_bg.trim())
         .bind(&s.card_size)
         .bind(&s.open_mode)
         .bind(&s.tags)
@@ -279,7 +438,6 @@ pub async fn restore_from_payload(
         .await?;
     }
 
-    // 重置 PostgreSQL 序列，表空时置 is_called=false 避免跳过 ID 1
     sqlx::query(
         r#"
         SELECT setval(
@@ -330,4 +488,45 @@ pub async fn restore_snapshot_by_id(
     restore_from_payload(&mut tx, &payload).await?;
     tx.commit().await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn minimal_payload() -> BackupPayload {
+        BackupPayload {
+            version: 1,
+            exported_at: Utc::now(),
+            settings: Map::new(),
+            groups: vec![NavGroup {
+                id: 1,
+                name: "作品".into(),
+                icon: "Sparkles".into(),
+                sort_order: 0,
+                is_visible: true,
+                created_at: Utc::now(),
+                updated_at: Utc::now(),
+            }],
+            sites: vec![],
+        }
+    }
+
+    #[test]
+    fn backup_validation_rejects_unknown_setting_keys_and_overlong_fields() {
+        let mut bad_key = minimal_payload();
+        bad_key.settings.insert("evil_key".into(), json!({}));
+        assert!(validate_backup_payload(&bad_key).is_err());
+
+        let mut bad_cols = minimal_payload();
+        bad_cols
+            .settings
+            .insert("default_theme".into(), json!({ "columns": 99 }));
+        assert!(validate_backup_payload(&bad_cols).is_err());
+
+        let mut overlong_group = minimal_payload();
+        overlong_group.groups[0].name = "分".repeat(65);
+        assert!(validate_backup_payload(&overlong_group).is_err());
+    }
 }

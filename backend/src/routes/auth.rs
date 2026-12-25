@@ -7,15 +7,16 @@ use axum::{
     response::IntoResponse,
     routing::{get, post, put},
 };
-use sa_token_plugin_axum::{LoginIdExtractor, SaTokenExtractor, StpUtil};
+use sa_token_plugin_axum::{SaTokenExtractor, StpUtil};
 use serde::{Deserialize, Serialize};
 
 use crate::auth::{
-    TOKEN_NAME, dummy_verify_password, hash_password, user_has_admin_role, verify_password,
+    AdminUser, MAX_PASSWORD_CHARS, TOKEN_NAME, dummy_verify_password_async, hash_password_async,
+    user_has_admin_role, validate_new_password, verify_password_async,
 };
 use crate::error::{ApiResponse, AppError, AppResult};
 use crate::models::{SysUser, UserProfile};
-use crate::state::{AppState, extract_client_ip, should_use_secure_cookie};
+use crate::state::{AppState, PeerAddr, client_ip_from_req, should_use_secure_cookie};
 
 const LOGIN_WINDOW: Duration = Duration::from_secs(15 * 60);
 const MAX_FAILED_ATTEMPTS: usize = 5;
@@ -37,8 +38,6 @@ struct LoginRequest {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct LoginResponse {
-    token_name: String,
-    token_value: String,
     user: UserProfile,
 }
 
@@ -52,6 +51,7 @@ fn build_cookie_header(value: &str, max_age: i64, secure: bool) -> String {
 
 async fn login(
     State(state): State<AppState>,
+    peer: PeerAddr,
     headers: HeaderMap,
     Json(req): Json<LoginRequest>,
 ) -> AppResult<impl IntoResponse> {
@@ -59,8 +59,11 @@ async fn login(
     if username.is_empty() || req.password.is_empty() {
         return Err(AppError::BadRequest("请输入用户名和密码".into()));
     }
+    if username.chars().count() > 64 || req.password.chars().count() > MAX_PASSWORD_CHARS {
+        return Err(AppError::BadRequest("用户名或密码长度超出限制".into()));
+    }
 
-    let client_ip = extract_client_ip(&headers);
+    let client_ip = client_ip_from_req(&headers, peer, &state);
     let rate_key = format!("{client_ip}:{username}");
 
     {
@@ -79,16 +82,17 @@ async fn login(
         .fetch_optional(&state.pool)
         .await?;
 
+    let password = req.password;
     let valid_user = match user_opt {
         Some(u) if u.is_enabled && user_has_admin_role(&u) => {
-            if verify_password(&req.password, &u.password_hash) {
+            if verify_password_async(password, u.password_hash.clone()).await? {
                 Some(u)
             } else {
                 None
             }
         }
         _ => {
-            dummy_verify_password(&req.password);
+            dummy_verify_password_async(password).await;
             None
         }
     };
@@ -100,7 +104,6 @@ async fn login(
         return Err(AppError::Unauthorized("用户名或密码错误".into()));
     };
 
-    // 登录成功，重置该账号在当前 IP 的失败计数
     {
         let mut attempts = state.login_attempts.lock().await;
         attempts.clear(&rate_key);
@@ -110,9 +113,9 @@ async fn login(
         .await
         .map_err(|e| AppError::Internal(format!("签发登录令牌失败: {e}")))?;
 
-    let token_str = token.as_str().to_string();
-    let secure = should_use_secure_cookie(&state.config, &headers);
-    let cookie_val = build_cookie_header(&token_str, state.config.sa_token_timeout_secs, secure);
+    let secure = should_use_secure_cookie(&state.config, &headers, peer, &state.trusted_proxies);
+    let cookie_val =
+        build_cookie_header(token.as_str(), state.config.sa_token_timeout_secs, secure);
 
     let mut resp_headers = HeaderMap::new();
     if let Ok(hv) = HeaderValue::from_str(&cookie_val) {
@@ -122,8 +125,6 @@ async fn login(
     Ok((
         resp_headers,
         ApiResponse::ok(LoginResponse {
-            token_name: TOKEN_NAME.to_string(),
-            token_value: token_str,
             user: UserProfile::from(&valid_user),
         }),
     ))
@@ -131,13 +132,14 @@ async fn login(
 
 async fn logout(
     State(state): State<AppState>,
+    peer: PeerAddr,
     headers: HeaderMap,
     SaTokenExtractor(token): SaTokenExtractor,
 ) -> AppResult<impl IntoResponse> {
     let _ = StpUtil::logout_by_token(&token).await;
 
     let mut resp_headers = HeaderMap::new();
-    let secure = should_use_secure_cookie(&state.config, &headers);
+    let secure = should_use_secure_cookie(&state.config, &headers, peer, &state.trusted_proxies);
     let clear = build_cookie_header("", 0, secure);
     if let Ok(hv) = HeaderValue::from_str(&clear) {
         resp_headers.insert(SET_COOKIE, hv);
@@ -146,25 +148,7 @@ async fn logout(
     Ok((resp_headers, ApiResponse::ok(true)))
 }
 
-async fn me(
-    State(state): State<AppState>,
-    LoginIdExtractor(login_id): LoginIdExtractor,
-) -> AppResult<Json<ApiResponse<UserProfile>>> {
-    let uid: i64 = login_id
-        .parse()
-        .map_err(|_| AppError::Unauthorized("无效会话".into()))?;
-
-    let user: SysUser =
-        sqlx::query_as("SELECT * FROM sys_users WHERE id = $1 AND is_enabled = TRUE")
-            .bind(uid)
-            .fetch_optional(&state.pool)
-            .await?
-            .ok_or_else(|| AppError::Unauthorized("账户不存在或已禁用".into()))?;
-
-    if !user_has_admin_role(&user) {
-        return Err(AppError::Forbidden("当前账号缺少管理员权限".into()));
-    }
-
+async fn me(AdminUser(user): AdminUser) -> AppResult<Json<ApiResponse<UserProfile>>> {
     Ok(ApiResponse::ok(UserProfile::from(&user)))
 }
 
@@ -177,41 +161,31 @@ struct ChangePasswordRequest {
 
 async fn change_password(
     State(state): State<AppState>,
+    peer: PeerAddr,
     headers: HeaderMap,
-    LoginIdExtractor(login_id): LoginIdExtractor,
+    AdminUser(user): AdminUser,
     Json(req): Json<ChangePasswordRequest>,
 ) -> AppResult<impl IntoResponse> {
-    if req.new_password.len() < 8 {
-        return Err(AppError::BadRequest("新密码长度至少为 8 位".into()));
+    if req.old_password.is_empty() || req.old_password.chars().count() > MAX_PASSWORD_CHARS {
+        return Err(AppError::BadRequest("请输入正确的原密码".into()));
     }
+    validate_new_password(&req.new_password)?;
 
-    let uid: i64 = login_id
-        .parse()
-        .map_err(|_| AppError::Unauthorized("无效会话".into()))?;
-
-    let user: SysUser =
-        sqlx::query_as("SELECT * FROM sys_users WHERE id = $1 AND is_enabled = TRUE")
-            .bind(uid)
-            .fetch_optional(&state.pool)
-            .await?
-            .ok_or_else(|| AppError::Unauthorized("账户不存在或已禁用".into()))?;
-
-    if !verify_password(&req.old_password, &user.password_hash) {
+    if !verify_password_async(req.old_password, user.password_hash.clone()).await? {
         return Err(AppError::BadRequest("原密码不正确".into()));
     }
 
-    let new_hash = hash_password(&req.new_password)?;
+    let new_hash = hash_password_async(req.new_password).await?;
     sqlx::query("UPDATE sys_users SET password_hash = $1 WHERE id = $2")
         .bind(&new_hash)
-        .bind(uid)
+        .bind(user.id)
         .execute(&state.pool)
         .await?;
 
-    // 踢出全部旧会话并清理当前浏览器 Cookie
-    let _ = StpUtil::kick_out(&login_id).await;
+    let _ = StpUtil::kick_out(&user.id.to_string()).await;
 
     let mut resp_headers = HeaderMap::new();
-    let secure = should_use_secure_cookie(&state.config, &headers);
+    let secure = should_use_secure_cookie(&state.config, &headers, peer, &state.trusted_proxies);
     let clear = build_cookie_header("", 0, secure);
     if let Ok(hv) = HeaderValue::from_str(&clear) {
         resp_headers.insert(SET_COOKIE, hv);

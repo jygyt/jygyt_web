@@ -23,10 +23,13 @@ docker compose up --build -d
 
 ## 精选作品、软件详情与后台能力
 
-- **精选作品与首页布局**：在后台编辑站点时打开「标记为重点推荐作品」，首页会按原有排序单独展示这些作品；后台「系统设置」支持切换首页布局（导航起始页 / 作品展示 / 软件发布优先 / 自定义模块顺序）、个人介绍、SEO 元信息、定时探活参数以及是否对外公开内网地址（默认关闭）。
-- **软件下载与历史链接保留**：软件下载中心地址为 `/software`，独立详情页地址为 `/software/<slug>`；支持展示软件截图、系统要求、使用说明、常见问题及多平台/多架构独立最新版本。修改软件标识后，旧链接会自动保留并跳转至新标识，可在后台软件编辑抽屉中按需释放历史标识。
-- **访客统计与失效反馈**：前台支持无刷新单页导航、作品失效一键反馈，后台仪表盘展示近七天浏览趋势、热门作品、失效反馈与软件累计下载。
-- **本地开发与生产下载**：Docker Compose 生产环境开启 `NGINX_ACCEL_REDIRECT=true` 走 Nginx 零拷贝下载；本地开发直连 Rust API 时自动切换为流式文件传输并内置 `/uploads/{icons,wallpapers}` 静态兜底。
+- **精选作品与首页布局**：在后台编辑站点时打开「标记为重点推荐作品」，首页会按原有排序单独展示这些作品；后台「系统设置」支持切换首页布局（导航起始页 / 作品展示 / 软件发布优先 / 自定义模块顺序）、个人介绍、SEO 元信息、定时探活参数（保存即实时唤醒生效）以及是否对外公开内网地址（默认关闭）。
+- **软件下载与历史链接保留**：软件下载中心地址为 `/software`，独立详情页地址为 `/software/<slug>`；支持后台行首拖拽调整软件展示顺序、软件截图（独立归档至 `/uploads/screenshots/`）、系统要求、使用说明、常见问题及多平台/多架构独立最新版本。修改软件标识后，旧链接会自动保留并跳转至新标识，可在后台软件编辑抽屉中按需释放历史标识。
+- **通用公共 App 自动更新平台**：支持任意 Android / Flutter / Windows / macOS / Linux 应用接入——提供 `stable`/`beta` 双通道灰度隔离与一键晋升、`.apk` 清单自动解析（含 ABI 识别与 `packageName` 防错）、跨版本强更传递与 `minSupportedCode`、`ETag`/304 省流、SHA-256 校验、HTTP `Range` 断点续传、受作用域保护的 CI 发布令牌（Publish Tokens，支持 512MB 流式上传）以及后台在线模拟器。完整接入协议与 curl / PowerShell / GitHub Actions 示例详见 [docs/APP_UPDATE_INTEGRATION.md](docs/APP_UPDATE_INTEGRATION.md)。
+- **服务端 SEO / OpenGraph 卡片渲染**：Docker 部署下 Nginx 通过 SSI 内部子请求（`/_seo_meta` -> `/api/public/seo-meta`）为首页、`/software` 与 `/software/<slug>` 注入服务端 `<title>` 与 OpenGraph 标签，确保微信、Telegram、飞书、X 等不执行 JS 的爬虫也能展示分享标题与封面。
+- **访客统计与失效反馈**：前台支持无刷新单页导航、作品失效一键反馈，后台仪表盘展示近七天浏览趋势、热门作品、失效反馈与软件累计下载，并支持一键定位至对应管理项。
+- **本地开发与生产下载**：Docker Compose 生产环境开启 `NGINX_ACCEL_REDIRECT=true` 走 Nginx 零拷贝下载；本地开发直连 Rust API 时自动切换为支持 HTTP `Range` 断点续传的流式文件传输，并内置 `/uploads/{icons,wallpapers,screenshots}` 静态兜底。
+- **反向代理安全边界**：`web` 容器默认仅信任本机环回地址的 `X-Forwarded-For`（`TRUSTED_PROXY_CIDR=127.0.0.1`），防止直连伪造头部绕过限流；若前方部署了宿主机 Caddy/Nginx 反代，请在 `.env` 中将 `TRUSTED_PROXY_CIDR` 设为反代 IP 或网段。
 
 ## 完整备份与恢复
 

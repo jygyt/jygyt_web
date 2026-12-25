@@ -23,6 +23,49 @@ type NavigableItem =
   | { kind: 'suggest'; text: string }
   | { kind: 'history'; text: string };
 
+function ResultAvatar({
+  iconType,
+  iconValue,
+  iconBg,
+  label,
+}: {
+  iconType: 'image' | 'text' | 'lucide';
+  iconValue: string;
+  iconBg: string;
+  label: string;
+}) {
+  const [imgErr, setImgErr] = useState(false);
+
+  useEffect(() => {
+    setImgErr(false);
+  }, [iconValue]);
+
+  const Icon = resolveLucideIcon(iconValue);
+  const showImg = iconType === 'image' && iconValue && !imgErr;
+
+  return (
+    <span
+      className="flex size-7 shrink-0 items-center justify-center rounded-lg text-xs font-semibold text-white"
+      style={{
+        backgroundColor: showImg ? 'rgba(255,255,255,0.12)' : iconBg || pickFallbackColor(label),
+      }}
+    >
+      {showImg ? (
+        <img
+          src={iconValue}
+          alt=""
+          onError={() => setImgErr(true)}
+          className="size-5 rounded object-contain"
+        />
+      ) : iconType === 'lucide' ? (
+        <Icon className="size-4" />
+      ) : (
+        (iconValue || label).slice(0, 1)
+      )}
+    </span>
+  );
+}
+
 export function SearchBar({
   sites,
   software,
@@ -50,17 +93,23 @@ export function SearchBar({
   const wrapperRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  // 全局 `/` 快捷键聚焦搜索框
+  // 全局 `/` 快捷键聚焦搜索框（避开输入框、可编辑区及已打开的模态弹窗）
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey) return;
+      const active = document.activeElement as HTMLElement | null;
+      const tag = active?.tagName;
       if (
-        e.key === '/' &&
-        document.activeElement?.tagName !== 'INPUT' &&
-        document.activeElement?.tagName !== 'TEXTAREA'
+        tag === 'INPUT' ||
+        tag === 'TEXTAREA' ||
+        tag === 'SELECT' ||
+        active?.isContentEditable ||
+        document.querySelector('[role="dialog"]')
       ) {
-        e.preventDefault();
-        inputRef.current?.focus();
+        return;
       }
+      e.preventDefault();
+      inputRef.current?.focus();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
@@ -294,7 +343,6 @@ export function SearchBar({
               </div>
               <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
                 {matchedSoftware.map((app, i) => {
-                  const Icon = resolveLucideIcon(app.iconValue);
                   const isSelected = activeIdx === swOffset + i;
                   return (
                     <button
@@ -308,23 +356,12 @@ export function SearchBar({
                         isSelected ? 'bg-white/20 ring-1 ring-emerald-400/50' : 'hover:bg-white/15'
                       }`}
                     >
-                      <span
-                        className="flex size-7 shrink-0 items-center justify-center rounded-lg text-xs font-semibold text-white"
-                        style={{
-                          backgroundColor:
-                            app.iconType === 'image'
-                              ? 'rgba(255,255,255,0.12)'
-                              : app.iconBg || pickFallbackColor(app.name),
-                        }}
-                      >
-                        {app.iconType === 'image' && app.iconValue ? (
-                          <img src={app.iconValue} alt="" className="size-5 rounded object-contain" />
-                        ) : app.iconType === 'lucide' ? (
-                          <Icon className="size-4" />
-                        ) : (
-                          app.iconValue || app.name.slice(0, 1)
-                        )}
-                      </span>
+                      <ResultAvatar
+                        iconType={app.iconType}
+                        iconValue={app.iconValue}
+                        iconBg={app.iconBg}
+                        label={app.name}
+                      />
                       <span className="min-w-0 flex-1 truncate text-xs font-medium text-zinc-100">
                         {app.name}
                       </span>
@@ -335,7 +372,6 @@ export function SearchBar({
                   );
                 })}
                 {matchedSites.map((site, i) => {
-                  const Icon = resolveLucideIcon(site.iconValue);
                   const isSelected = activeIdx === siteOffset + i;
                   return (
                     <button
@@ -349,23 +385,12 @@ export function SearchBar({
                         isSelected ? 'bg-white/20 ring-1 ring-emerald-400/50' : 'hover:bg-white/15'
                       }`}
                     >
-                      <span
-                        className="flex size-7 shrink-0 items-center justify-center rounded-lg text-xs font-semibold text-white"
-                        style={{
-                          backgroundColor:
-                            site.iconType === 'image'
-                              ? 'rgba(255,255,255,0.12)'
-                              : site.iconBg || pickFallbackColor(site.title),
-                        }}
-                      >
-                        {site.iconType === 'image' && site.iconValue ? (
-                          <img src={site.iconValue} alt="" className="size-5 rounded object-contain" />
-                        ) : site.iconType === 'lucide' ? (
-                          <Icon className="size-4" />
-                        ) : (
-                          site.iconValue || site.title.slice(0, 1)
-                        )}
-                      </span>
+                      <ResultAvatar
+                        iconType={site.iconType}
+                        iconValue={site.iconValue}
+                        iconBg={site.iconBg}
+                        label={site.title}
+                      />
                       <span className="min-w-0 flex-1 truncate text-xs font-medium text-zinc-100">
                         {site.title}
                       </span>

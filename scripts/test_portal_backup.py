@@ -1,4 +1,5 @@
 import json
+import os
 import tempfile
 import unittest
 import zipfile
@@ -59,3 +60,52 @@ class BackupTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "path"):
             tool.unpack(self.archive, self.stage)
         self.assertFalse((self.root / "outside").exists())
+
+    def test_backup_sets_restrictive_permissions_on_archive_and_dir(self):
+        backups_dir = self.root / "backups"
+        stage = self.root / "backup_stage"
+        stage.mkdir()
+
+        def fake_db(cmd, stdout=None, **_kwargs):
+            if stdout is not None:
+                stdout.write(b"PGDMP-live")
+
+        chmod_calls = []
+        orig_chmod = os.chmod
+
+        def spy_chmod(path, mode):
+            chmod_calls.append((Path(path), mode))
+            orig_chmod(path, mode)
+
+        with (
+            patch.object(tool, "BACKUPS", backups_dir),
+            patch.object(tool, "database", side_effect=fake_db),
+            patch("os.chmod", side_effect=spy_chmod),
+        ):
+            tool.backup(stage)
+
+        archives = list(backups_dir.glob("portal-*.zip"))
+        self.assertEqual(len(archives), 1)
+        modes_by_name = {p.name: mode for p, mode in chmod_calls}
+        self.assertEqual(modes_by_name.get("backups"), 0o700)
+        self.assertTrue(
+            any(mode == 0o600 and p.suffix in (".partial", ".zip") for p, mode in chmod_calls),
+            f"Expected 0o600 chmod on backup archive, got {chmod_calls}",
+        )
+
+    def test_unpack_normalizes_upload_permissions_for_non_root_containers(self):
+        chmod_calls = []
+        orig_chmod = os.chmod
+
+        def spy_chmod(path, mode):
+            chmod_calls.append((Path(path), mode))
+            orig_chmod(path, mode)
+
+        with patch("os.chmod", side_effect=spy_chmod):
+            tool.unpack(self.archive, self.stage)
+
+        modes = {p.relative_to(self.stage).as_posix(): mode for p, mode in chmod_calls if p.is_relative_to(self.stage)}
+        self.assertEqual(modes.get("uploads"), 0o755)
+        self.assertEqual(modes.get("uploads/releases"), 0o755)
+        self.assertEqual(modes.get("uploads/releases/安装包.zip"), 0o644)
+

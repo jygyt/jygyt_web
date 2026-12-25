@@ -11,30 +11,79 @@ import { Input, Textarea } from '@/components/ui/input';
 import { adminApi, type SoftwareApp } from '@/lib/api';
 import { LUCIDE_ICON_NAMES, resolveLucideIcon } from '@/lib/icons';
 
+function isValidHttpUrl(v: string): boolean {
+  if (!/^https?:\/\/.+/i.test(v)) return false;
+  try {
+    const parsed = new URL(v);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
 const optionalHttpUrl = z
   .string()
   .trim()
-  .refine((v) => v === '' || /^https?:\/\/.+/i.test(v), '请输入以 http:// 或 https:// 开头的链接')
+  .refine((v) => v === '' || isValidHttpUrl(v), '请输入以 http:// 或 https:// 开头的合法链接')
   .default('');
 
-const appSchema = z.object({
-  name: z.string().trim().min(1, '请输入软件名称').max(128, '软件名称不能超过 128 个字符'),
-  slug: z.string().max(64, '标识不能超过 64 个字符').default(''),
-  summary: z.string().max(255, '一句话亮点不能超过 255 个字符').default(''),
-  description: z.string().default(''),
-  iconType: z.enum(['image', 'text', 'lucide']).default('lucide'),
-  iconValue: z.string().default('Package'),
-  iconBg: z.string().default('#059669'),
-  homepageUrl: optionalHttpUrl,
-  repoUrl: optionalHttpUrl,
-  screenshots: z.string().default(''),
-  instructions: z.string().default(''),
-  requirements: z.string().default(''),
-  faq: z.string().default(''),
-  tagsText: z.string().default(''),
-  isFeatured: z.boolean().default(false),
-  isVisible: z.boolean().default(true),
-});
+const optionalSlug = z
+  .string()
+  .trim()
+  .max(64, '标识不能超过 64 个字符')
+  .refine(
+    (v) =>
+      v === '' ||
+      (!v.startsWith('-') &&
+        !v.endsWith('-') &&
+        /^[a-z0-9_-]+$/i.test(v) &&
+        /[a-z0-9]/i.test(v)),
+    '标识仅支持英文字母、数字、连字符和下划线（留空可自动生成）',
+  )
+  .default('');
+
+const PACKAGE_NAME_RE = /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$/;
+
+const optionalPackageName = z
+  .string()
+  .trim()
+  .max(255, '应用包名不能超过 255 个字符')
+  .refine(
+    (v) => v === '' || PACKAGE_NAME_RE.test(v),
+    '请输入合法的反向域名包名（如 cn.example.app，至少两段且各段以字母开头）',
+  )
+  .default('');
+
+const appSchema = z
+  .object({
+    name: z.string().trim().min(1, '请输入软件名称').max(128, '软件名称不能超过 128 个字符'),
+    slug: optionalSlug,
+    packageName: optionalPackageName,
+    summary: z.string().max(255, '一句话亮点不能超过 255 个字符').default(''),
+    description: z.string().max(20000, '详细介绍不能超过 20000 个字符').default(''),
+    iconType: z.enum(['image', 'text', 'lucide']).default('lucide'),
+    iconValue: z.string().default('Package'),
+    iconBg: z.string().trim().max(32, '图标底色不能超过 32 个字符').default('#059669'),
+    homepageUrl: optionalHttpUrl,
+    repoUrl: optionalHttpUrl,
+    screenshots: z.string().default(''),
+    instructions: z.string().max(10000, '使用说明不能超过 10000 个字符').default(''),
+    requirements: z.string().max(10000, '系统要求不能超过 10000 个字符').default(''),
+    faq: z.string().max(10000, '常见问题不能超过 10000 个字符').default(''),
+    tagsText: z.string().default(''),
+    isFeatured: z.boolean().default(false),
+    isVisible: z.boolean().default(true),
+  })
+  .superRefine((val, ctx) => {
+    const iconVal = val.iconValue.trim();
+    if (val.iconType === 'image' && iconVal && !/^(\/uploads\/|https?:\/\/)/i.test(iconVal)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['iconValue'],
+        message: '图片图标请使用 /uploads/ 路径或 http(s):// 链接',
+      });
+    }
+  });
 
 type AppFormValues = z.infer<typeof appSchema>;
 
@@ -57,6 +106,7 @@ export function SoftwareAppSheet({ open, app, onOpenChange, onSaved }: SoftwareA
     defaultValues: {
       name: '',
       slug: '',
+      packageName: '',
       summary: '',
       description: '',
       iconType: 'lucide',
@@ -76,10 +126,12 @@ export function SoftwareAppSheet({ open, app, onOpenChange, onSaved }: SoftwareA
 
   useEffect(() => {
     if (!open) return;
+    let cancelled = false;
     if (app) {
       form.reset({
         name: app.name,
         slug: app.slug,
+        packageName: app.packageName ?? '',
         summary: app.summary,
         description: app.description,
         iconType: app.iconType,
@@ -95,15 +147,23 @@ export function SoftwareAppSheet({ open, app, onOpenChange, onSaved }: SoftwareA
         isFeatured: app.isFeatured,
         isVisible: app.isVisible,
       });
+      setLegacySlugs([]);
       void adminApi
         .listSoftwareLinks(app.id)
-        .then((links) => setLegacySlugs(links.filter((s) => s !== app.slug)))
-        .catch(() => setLegacySlugs([]));
+        .then((links) => {
+          if (!cancelled) {
+            setLegacySlugs(links.filter((s) => s !== app.slug));
+          }
+        })
+        .catch(() => {
+          if (!cancelled) setLegacySlugs([]);
+        });
     } else {
       setLegacySlugs([]);
       form.reset({
         name: '',
         slug: '',
+        packageName: '',
         summary: '',
         description: '',
         iconType: 'lucide',
@@ -120,6 +180,9 @@ export function SoftwareAppSheet({ open, app, onOpenChange, onSaved }: SoftwareA
         isVisible: true,
       });
     }
+    return () => {
+      cancelled = true;
+    };
   }, [open, app, form]);
 
   const handleUploadIcon = async (file: File) => {
@@ -127,7 +190,7 @@ export function SoftwareAppSheet({ open, app, onOpenChange, onSaved }: SoftwareA
     try {
       const res = await adminApi.uploadFile('icon', file);
       form.setValue('iconType', 'image');
-      form.setValue('iconValue', res.path);
+      form.setValue('iconValue', res.path, { shouldValidate: true });
       toast.success('软件图标已上传');
     } catch (e) {
       toast.error(e instanceof Error ? e.message : '上传失败');
@@ -184,6 +247,7 @@ export function SoftwareAppSheet({ open, app, onOpenChange, onSaved }: SoftwareA
       },
       name: values.name,
       slug: values.slug || undefined,
+      packageName: values.packageName || null,
       summary: values.summary,
       description: values.description,
       iconType: values.iconType,
@@ -238,8 +302,36 @@ export function SoftwareAppSheet({ open, app, onOpenChange, onSaved }: SoftwareA
               </div>
               <div className="space-y-1.5">
                 <label className="text-xs font-medium text-muted-foreground">英文标识（可选）</label>
-                <Input maxLength={64} placeholder="desktop-toolbox" {...form.register('slug')} />
+                <Input
+                  maxLength={64}
+                  placeholder="desktop-toolbox（留空自动生成）"
+                  {...form.register('slug')}
+                />
+                {form.formState.errors.slug && (
+                  <p className="text-xs text-destructive">{form.formState.errors.slug.message}</p>
+                )}
               </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-xs font-medium text-muted-foreground">
+                应用包名 / Android Application ID（可选）
+              </label>
+              <Input
+                maxLength={255}
+                placeholder="如 cn.example.app，留空不校验"
+                className="font-mono text-xs"
+                {...form.register('packageName')}
+              />
+              {form.formState.errors.packageName ? (
+                <p className="text-xs text-destructive">
+                  {form.formState.errors.packageName.message}
+                </p>
+              ) : (
+                <p className="text-[11px] text-muted-foreground">
+                  绑定后上传 Android .apk 时将自动核对清单包名，防止误传其他应用的安装包。
+                </p>
+              )}
             </div>
 
             {legacySlugs.length > 0 && (
@@ -282,6 +374,7 @@ export function SoftwareAppSheet({ open, app, onOpenChange, onSaved }: SoftwareA
               <label className="text-xs font-medium text-muted-foreground">详细介绍</label>
               <Textarea
                 rows={4}
+                maxLength={20000}
                 placeholder="支持多行介绍功能特性、系统要求或使用说明"
                 {...form.register('description')}
               />
@@ -317,7 +410,7 @@ export function SoftwareAppSheet({ open, app, onOpenChange, onSaved }: SoftwareA
               </div>
               <Textarea
                 rows={2}
-                placeholder="/uploads/wallpapers/..."
+                placeholder="/uploads/screenshots/..."
                 {...form.register('screenshots')}
               />
             </div>
@@ -331,12 +424,14 @@ export function SoftwareAppSheet({ open, app, onOpenChange, onSaved }: SoftwareA
             ).map(([field, label]) => (
               <div key={field} className="space-y-1.5">
                 <label className="text-xs font-medium text-muted-foreground">{label}</label>
-                <Textarea rows={2} {...form.register(field)} />
+                <Textarea rows={2} maxLength={10000} {...form.register(field)} />
               </div>
             ))}
 
             <div className="space-y-1.5">
-              <label className="text-xs font-medium text-muted-foreground">标签（逗号分隔）</label>
+              <label className="text-xs font-medium text-muted-foreground">
+                标签（逗号分隔，最多 20 个）
+              </label>
               <Input placeholder="自研, 桌面端, 免费" {...form.register('tagsText')} />
             </div>
 
@@ -380,11 +475,15 @@ export function SoftwareAppSheet({ open, app, onOpenChange, onSaved }: SoftwareA
                     <div className="flex items-center gap-2">
                       <input
                         type="color"
-                        value={form.watch('iconBg') || '#059669'}
+                        value={
+                          /^#[0-9a-fA-F]{6}$/.test(form.watch('iconBg'))
+                            ? form.watch('iconBg')
+                            : '#059669'
+                        }
                         onChange={(e) => form.setValue('iconBg', e.target.value)}
                         className="h-9 w-11 cursor-pointer rounded border border-input bg-card p-1"
                       />
-                      <Input {...form.register('iconBg')} className="font-mono text-xs" />
+                      <Input maxLength={32} {...form.register('iconBg')} className="font-mono text-xs" />
                     </div>
                   </div>
                 )}
@@ -423,7 +522,10 @@ export function SoftwareAppSheet({ open, app, onOpenChange, onSaved }: SoftwareA
                   </div>
                 ) : (
                   <div className="flex items-center gap-2">
-                    <Input {...form.register('iconValue')} />
+                    <Input
+                      maxLength={iconType === 'text' ? 32 : 2048}
+                      {...form.register('iconValue')}
+                    />
                     {iconType === 'image' && (
                       <>
                         <input
@@ -451,6 +553,11 @@ export function SoftwareAppSheet({ open, app, onOpenChange, onSaved }: SoftwareA
                       </>
                     )}
                   </div>
+                )}
+                {form.formState.errors.iconValue && (
+                  <p className="text-xs text-destructive">
+                    {form.formState.errors.iconValue.message}
+                  </p>
                 )}
                 {iconType === 'image' && iconValue && (
                   <img

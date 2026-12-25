@@ -1,4 +1,4 @@
-import { useState, type MouseEvent } from 'react';
+import { useEffect, useState, type MouseEvent } from 'react';
 import { Download, Layers, Package } from 'lucide-react';
 import type { SoftwareApp } from '@/types/portal';
 import { pickFallbackColor, resolveLucideIcon } from '@/utils/iconFallback';
@@ -14,6 +14,11 @@ interface SoftwareGridProps {
 
 function SoftwareAppIcon({ app }: { app: SoftwareApp }) {
   const [imgErr, setImgErr] = useState(false);
+
+  useEffect(() => {
+    setImgErr(false);
+  }, [app.iconValue]);
+
   const Icon = resolveLucideIcon(app.iconValue);
   const bg = app.iconBg || pickFallbackColor(app.name);
   const showImg = app.iconType === 'image' && app.iconValue && !imgErr;
@@ -96,7 +101,14 @@ export function SoftwareGrid({
         .includes(query.trim().toLowerCase()) &&
       (!platform || app.releases.some((r) => r.platform === platform || r.platform === 'all')),
   );
-  const newest = (app: SoftwareApp) => Math.max(0, ...app.releases.map((r) => Date.parse(r.createdAt)));
+  const newest = (app: SoftwareApp) =>
+    Math.max(
+      0,
+      ...app.releases.map((r) => {
+        const ts = Date.parse(r.createdAt);
+        return Number.isFinite(ts) ? ts : 0;
+      }),
+    );
   if (sort === 'popular') visible.sort((a, b) => b.totalDownloads - a.totalDownloads);
   if (sort === 'recent') visible.sort((a, b) => newest(b) - newest(a));
 
@@ -225,6 +237,10 @@ export function SoftwareGrid({
                   {recommended && (
                     <a
                       href={`/api/public/downloads/${recommended.id}`}
+                      target={recommended.sourceType === 'external' ? '_blank' : undefined}
+                      rel={
+                        recommended.sourceType === 'external' ? 'noopener noreferrer' : undefined
+                      }
                       className="inline-flex items-center gap-1 rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-medium text-zinc-950 transition-colors hover:bg-emerald-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300"
                     >
                       <Download className="size-3.5" />

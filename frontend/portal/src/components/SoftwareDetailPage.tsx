@@ -164,6 +164,8 @@ export function SoftwareDetailPage({ app, profile, onBack }: SoftwareDetailPageP
             <div className="flex flex-col items-end gap-1">
               <a
                 href={`/api/public/downloads/${recommended.id}`}
+                target={recommended.sourceType === 'external' ? '_blank' : undefined}
+                rel={recommended.sourceType === 'external' ? 'noopener noreferrer' : undefined}
                 className="inline-flex shrink-0 items-center gap-2 rounded-xl bg-emerald-500 px-4 py-2.5 text-sm font-medium text-zinc-950 transition-colors hover:bg-emerald-400"
               >
                 <Download className="size-4" />
@@ -191,6 +193,10 @@ export function SoftwareDetailPage({ app, profile, onBack }: SoftwareDetailPageP
                     src={src}
                     loading="lazy"
                     alt={`${app.name} 截图 ${i + 1}`}
+                    onError={(e) => {
+                      const anchor = e.currentTarget.closest('a');
+                      if (anchor) anchor.style.display = 'none';
+                    }}
                     className="max-h-80 w-full rounded-xl bg-black/20 object-contain"
                   />
                 </a>
@@ -303,6 +309,8 @@ export function SoftwareDetailPage({ app, profile, onBack }: SoftwareDetailPageP
 
                       <a
                         href={`/api/public/downloads/${rel.id}`}
+                        target={rel.sourceType === 'external' ? '_blank' : undefined}
+                        rel={rel.sourceType === 'external' ? 'noopener noreferrer' : undefined}
                         className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-emerald-500 px-3.5 py-2 text-xs font-medium text-zinc-950 transition-colors hover:bg-emerald-400"
                       >
                         <Download className="size-3.5" />

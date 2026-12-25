@@ -455,7 +455,7 @@ CREATE INDEX idx_nav_snapshots_created ON nav_snapshots (created_at DESC);
    - `≥ 1536px`：默认 6~8 列（可随全局设置调整）
    - `1024px ~ 1535px`：默认 5~6 列
    - `640px ~ 1023px`：4 列
-   - `< 640px`（移动端）：2 列垂直滚动；隐藏左侧常驻栏改为左上角菜单抽屉；隐藏底部 ICP 文本以释放可视空间；大卡片 `2x1`/`2x2` 自动折合为通栏 2 列宽。
+   - `< 640px`（移动端）：2 列垂直滚动；隐藏左侧常驻栏改为左上角菜单抽屉；保留底部 ICP 备案与页脚备注自动换行展示以符合合规要求；大卡片 `2x1`/`2x2` 自动折合为通栏 2 列宽。
 3. **状态分层（Zustand）**：
    - `usePortalStore`：保存 `/api/public/bootstrap` 拉取的只读公开数据（`settings` / `groups` / `sites`）。
    - `useLocalPrefStore`（`persist` 到 `localStorage`）：保存访客个体偏好（`minimalMode`、`networkMode: 'public'|'intranet'`、`selectedEngineId`、`searchHistory`、本地壁纸模糊/遮罩微调）。
@@ -999,7 +999,7 @@ server {
 ### 10.5 运维、HTTPS 与本地开发注意事项
 
 1. **HTTPS 接入**：生产环境建议在宿主机前端加一层 **Caddy**（自动申请与续期 Let's Encrypt 证书）或已有宿主机 Nginx 反代至 `127.0.0.1:8080`。
-2. **定期备份**：通过宿主机定时任务执行 `docker compose exec -T db pg_dump -U nav_user nav_portal | gzip > backup_$(date +%F).sql.gz`，同步打包 `./data/uploads/` 目录即可完成全量备份。
+2. **定期完整备份与恢复**：使用仓库内置的 `python scripts/portal_backup.py backup` / `verify` / `restore --confirm`，在维护窗口内自动暂停 `web` 与 `api`、导出自定义压缩格式 PostgreSQL 备份并归档 `data/uploads/`（含 SHA-256 清单校验、归档 `0600` 权限保护以及单事务失败自动回滚目录切换）。
 3. **国内部署合规**：若部署在中国大陆境内服务器并绑定域名对外公开，需完成工信部 ICP 备案并在站长设置中填入备案号（页脚自动链接至 `beian.miit.gov.cn`）。
 4. **当前本机工具链提示**：
    - 本机已安装 `rustc 1.100.1`、`cargo 1.100.1`、`Docker 29.8.2`，可直接编译 Rust 与执行 `docker compose up --build`。
@@ -1027,3 +1027,29 @@ server {
 - [ ] **数据驱动与对齐检查**：表格数值/延迟列右对齐并启用 `tabular-nums`；长文本正确截断并带 Tooltip；隐藏/草稿行以 `opacity-60` 弱化；状态全部采用「颜色 + 图标 + 文本」组合；快照历史采用时间轴而非表格。
 - [ ] **渐进披露与隐藏 UI 检查**：行级操作支持 `group-hover` 与键盘 `focus-visible` 显现；所有纯图标按钮含 `aria-label` 与 Tooltip；每个异步区域具备 Skeleton 骨架屏、4 要素空状态与 Error 重试态；保存/删除/排序均触发 Sonner Toast。
 - [ ] **亮暗模式、响应式与键盘可达性**：亮/暗模式切换无硬编码颜色错乱；`1440×900` 与 `390×844` 视口无横向溢出；全程 Tab 键有清晰 `:focus-visible` 焦点环；`Ctrl+K` / `Cmd+K` 命令面板可正常唤起并导航。
+
+---
+
+## 12. 已落地扩展模块与架构演进记录
+
+在 V1/V2 导航门户基座之上，项目已完整演进并落地以下核心生产特性：
+
+1. **软件发布与下载中心（`0002_software_releases.sql`）**：
+   - 新增 `software_apps` 与 `software_releases` 表，支持最大 512MB 安装包流式上传（自动计算 SHA-256、失败自动清理 `PendingFile`）与外部直链发布。
+   - 按 `(app_id, platform, LOWER(arch))` 独立维护各平台/架构的最新版本，隐藏或删除最新版本时自动晋升同槽位次新版本。
+   - 生产环境通过 Nginx `X-Accel-Redirect` (`/internal-releases/`) 零拷贝断点续传下载；本地开发直连 API 时自动切换为支持 HTTP `Range` (`206 Partial Content`) 且豁免全局 Gzip 的流式传输，并带 10 秒同 IP 下载计数防刷冷却。
+   - 后台支持软件列表行首拖拽调整 `sort_order`、上传过程中随时取消（`AbortSignal`）以及将软件截图独立归档至 `/uploads/screenshots/`。
+
+2. **历史标识保留、访客统计与多首页布局（`0003_portal.sql` & `0004_hardening.sql`）**：
+   - `software_links` 表配合触发器与 `idx_software_links_app_id` 索引自动记录历史 `slug`；修改软件英文标识后，访问旧分享链接可无闪烁跳转至新地址，并支持后台手动释放历史标识。
+   - `portal_activity` 表按天统计首页浏览（`view`）、作品点击（`open`）与失效链接反馈（`broken`），内置独立冷却池与 90 天自动留存清理；后台仪表盘可一键跳转至对应作品或软件管理项。
+   - `site_settings.site_profile` 支持 `navigation` / `portfolio` / `software` / `custom` 四种首页布局模式及内网地址公开开关（`publishIntranet` 默认关闭）。
+
+3. **服务端 SEO / OpenGraph 元信息注入（Nginx SSI + `/api/public/seo-meta`）**：
+   - 前台 `index.html` 内置 Nginx SSI 指令 `<!--# include virtual="/_seo_meta" stub="seo_fallback" -->`，Nginx 内部子请求转发原始 `X-Original-URI` 至 Rust `/api/public/seo-meta`。
+   - 服务端针对 `/`、`/software` 与 `/software/<slug>` 动态输出经严格 HTML 转义的 `<title>`、`<meta property="og:*">` 与 `<link rel="icon">`，使微信、Telegram、飞书、X 等不执行 JS 的爬虫也能抓取完整分享卡片。
+
+4. **生产安全、性能与离线备份加固**：
+   - **可信代理链**：Nginx 默认仅对 `127.0.0.1` / `::1` 及显式配置的 `TRUSTED_PROXY_CIDR` 启用 `real_ip_header`，Rust 后端结合 `ConnectInfo<SocketAddr>` 与 `TRUSTED_PROXIES` 校验直接连接对端，彻底杜绝伪造 `X-Forwarded-For` 绕过限流或无代理头时共享 `"unknown"` 限流桶。
+   - **运行时与容器降权**：Argon2id 密码哈希与校验全部卸载至 `tokio::task::spawn_blocking`；定时探活支持配置保存后 `Notify` 实时唤醒与单飞互斥，并过滤隐藏分类；API 容器通过 `gosu` 初始化卷权限后降权至非 root 用户 `navapp (10001)` 运行。
+   - **完整离线备份（`scripts/portal_backup.py`）**：支持 `backup` / `verify` / `restore --confirm` 以及 GitHub Actions 全链路 CI（`rustfmt`、`clippy -D warnings`、`cargo test`、双前端生产构建与 Python 备份单测）。

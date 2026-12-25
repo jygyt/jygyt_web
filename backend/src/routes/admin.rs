@@ -16,12 +16,12 @@ use crate::models::{
 };
 use crate::services::health_check::run_health_check_once;
 use crate::services::meta_fetcher::{
-    FetchedMeta, fetch_site_meta, validate_http_url, validate_media_or_http_url,
-    validate_optional_http_url,
+    FetchedMeta, fetch_site_meta, resolve_and_validate_icon, validate_http_url,
+    validate_optional_http_url, validate_tags_list,
 };
 use crate::services::snapshot::{
     begin_change, build_backup_payload, list_snapshots, record_snapshot, restore_from_payload,
-    restore_snapshot_by_id,
+    restore_snapshot_by_id, validate_settings_map,
 };
 use crate::services::upload::{
     MediaFileItem, cleanup_orphan_media, delete_media_file, list_media_files, save_uploaded_media,
@@ -48,7 +48,10 @@ pub fn routes() -> Router<AppState> {
         .route("/api/admin/upload", post(upload_media))
         .route("/api/admin/media", get(get_media).delete(remove_media))
         .route("/api/admin/media/cleanup", post(cleanup_media))
-        .route("/api/admin/settings", get(get_settings).put(update_settings))
+        .route(
+            "/api/admin/settings",
+            get(get_settings).put(update_settings),
+        )
         .route("/api/admin/snapshots", get(get_snapshots))
         .route("/api/admin/snapshots/{id}/restore", post(restore_snapshot))
         .route("/api/admin/backup/export", get(export_backup))
@@ -100,12 +103,13 @@ async fn dashboard_stats(
         r#"
         SELECT
             COUNT(*),
-            COUNT(*) FILTER (WHERE is_visible = TRUE),
-            COUNT(*) FILTER (WHERE is_featured = TRUE),
-            COUNT(*) FILTER (WHERE is_visible = TRUE AND enable_health_check = TRUE AND health_status = 'up'),
-            COUNT(*) FILTER (WHERE is_visible = TRUE AND enable_health_check = TRUE AND health_status = 'down'),
-            COUNT(*) FILTER (WHERE is_visible = TRUE AND enable_health_check = TRUE AND health_status = 'unknown')
-        FROM nav_sites
+            COUNT(*) FILTER (WHERE s.is_visible = TRUE AND g.is_visible = TRUE),
+            COUNT(*) FILTER (WHERE s.is_featured = TRUE),
+            COUNT(*) FILTER (WHERE s.is_visible = TRUE AND g.is_visible = TRUE AND s.enable_health_check = TRUE AND s.health_status = 'up'),
+            COUNT(*) FILTER (WHERE s.is_visible = TRUE AND g.is_visible = TRUE AND s.enable_health_check = TRUE AND s.health_status = 'down'),
+            COUNT(*) FILTER (WHERE s.is_visible = TRUE AND g.is_visible = TRUE AND s.enable_health_check = TRUE AND s.health_status = 'unknown')
+        FROM nav_sites s
+        INNER JOIN nav_groups g ON g.id = s.group_id
         "#,
     )
     .fetch_one(&state.pool)
@@ -121,9 +125,14 @@ async fn dashboard_stats(
 
     let unhealthy_sites: Vec<NavSite> = sqlx::query_as(
         r#"
-        SELECT * FROM nav_sites
-        WHERE is_visible = TRUE AND enable_health_check = TRUE AND health_status = 'down'
-        ORDER BY last_checked_at DESC NULLS LAST
+        SELECT s.*
+        FROM nav_sites s
+        INNER JOIN nav_groups g ON g.id = s.group_id
+        WHERE s.is_visible = TRUE
+          AND g.is_visible = TRUE
+          AND s.enable_health_check = TRUE
+          AND s.health_status = 'down'
+        ORDER BY s.last_checked_at DESC NULLS LAST
         LIMIT 10
         "#,
     )
@@ -183,11 +192,15 @@ async fn create_group(
     let mut tx = begin_change(&state.pool).await?;
     let name = req.name.trim();
     if name.is_empty() || name.chars().count() > 64 {
-        return Err(AppError::BadRequest("分类名称长度应为 1 至 64 个字符".into()));
+        return Err(AppError::BadRequest(
+            "分类名称长度应为 1 至 64 个字符".into(),
+        ));
     }
     let icon = req.icon.unwrap_or_else(|| "Folder".to_string());
     if icon.chars().count() > 128 {
-        return Err(AppError::BadRequest("分类图标名称不能超过 128 个字符".into()));
+        return Err(AppError::BadRequest(
+            "分类图标名称不能超过 128 个字符".into(),
+        ));
     }
 
     let next_order = match req.sort_order {
@@ -212,7 +225,7 @@ async fn create_group(
     .await?;
 
     record_snapshot(
-        &mut *tx,
+        &mut tx,
         Some(admin.id),
         format!("变更后：新增分类「{}」", group.name),
     )
@@ -231,10 +244,14 @@ async fn update_group(
     let mut tx = begin_change(&state.pool).await?;
     let name = req.name.trim();
     if name.is_empty() || name.chars().count() > 64 {
-        return Err(AppError::BadRequest("分类名称长度应为 1 至 64 个字符".into()));
+        return Err(AppError::BadRequest(
+            "分类名称长度应为 1 至 64 个字符".into(),
+        ));
     }
     if req.icon.as_deref().is_some_and(|i| i.chars().count() > 128) {
-        return Err(AppError::BadRequest("分类图标名称不能超过 128 个字符".into()));
+        return Err(AppError::BadRequest(
+            "分类图标名称不能超过 128 个字符".into(),
+        ));
     }
 
     let group: NavGroup = sqlx::query_as(
@@ -258,7 +275,7 @@ async fn update_group(
     .ok_or_else(|| AppError::NotFound("分类不存在".into()))?;
 
     record_snapshot(
-        &mut *tx,
+        &mut tx,
         Some(admin.id),
         format!("变更后：更新分类「{}」", group.name),
     )
@@ -284,7 +301,7 @@ async fn delete_group(
     };
 
     record_snapshot(
-        &mut *tx,
+        &mut tx,
         Some(admin.id),
         format!("删除前备份：删除分类「{name}」"),
     )
@@ -304,6 +321,9 @@ async fn reorder_groups(
     AdminUser(admin): AdminUser,
     Json(req): Json<ReorderGroupsRequest>,
 ) -> AppResult<Json<ApiResponse<bool>>> {
+    if req.ids.is_empty() {
+        return Ok(ApiResponse::ok(true));
+    }
     let mut tx = begin_change(&state.pool).await?;
     for (idx, gid) in req.ids.iter().enumerate() {
         sqlx::query("UPDATE nav_groups SET sort_order = $1 WHERE id = $2")
@@ -313,7 +333,7 @@ async fn reorder_groups(
             .await?;
     }
 
-    record_snapshot(&mut *tx, Some(admin.id), "变更后：调整分类排序").await?;
+    record_snapshot(&mut tx, Some(admin.id), "变更后：调整分类排序").await?;
     tx.commit().await?;
     Ok(ApiResponse::ok(true))
 }
@@ -363,12 +383,18 @@ async fn list_sites(
     Ok(ApiResponse::ok(filtered))
 }
 
-fn validate_site_fields(
-    req: &UpsertSiteRequest,
-) -> AppResult<(String, Option<String>, Option<String>, Option<String>)> {
+struct ValidatedSiteUrls {
+    url: String,
+    intranet_url: Option<String>,
+    repo_url: Option<String>,
+}
+
+fn validate_site_fields(req: &UpsertSiteRequest) -> AppResult<ValidatedSiteUrls> {
     let title = req.title.trim();
     if title.is_empty() || title.chars().count() > 128 {
-        return Err(AppError::BadRequest("站点标题长度应为 1 至 128 个字符".into()));
+        return Err(AppError::BadRequest(
+            "站点标题长度应为 1 至 128 个字符".into(),
+        ));
     }
     if req
         .description
@@ -382,37 +408,30 @@ fn validate_site_fields(
         .as_deref()
         .is_some_and(|bg| bg.trim().chars().count() > 32)
     {
-        return Err(AppError::BadRequest("图标底色长度不能超过 32 个字符".into()));
+        return Err(AppError::BadRequest(
+            "图标底色长度不能超过 32 个字符".into(),
+        ));
     }
-    let clean_url = validate_http_url(&req.url, "站点链接")?;
-    let intranet = validate_optional_http_url(req.intranet_url.clone(), "内网地址")?;
-    let repo = validate_optional_http_url(req.repo_url.clone(), "源码仓库")?;
+    let url = validate_http_url(&req.url, "站点链接")?;
+    let intranet_url = validate_optional_http_url(req.intranet_url.clone(), "内网地址")?;
+    let repo_url = validate_optional_http_url(req.repo_url.clone(), "源码仓库")?;
 
-    if let Some(size) = &req.card_size {
-        if !matches!(size.as_str(), "1x1" | "2x1" | "2x2") {
-            return Err(AppError::BadRequest("无效的卡片规格".into()));
-        }
+    if let Some(size) = &req.card_size
+        && !matches!(size.as_str(), "1x1" | "2x1" | "2x2")
+    {
+        return Err(AppError::BadRequest("无效的卡片规格".into()));
     }
-    if let Some(mode) = &req.open_mode {
-        if !matches!(mode.as_str(), "new_tab" | "current" | "iframe") {
-            return Err(AppError::BadRequest("无效的打开方式".into()));
-        }
-    }
-    if let Some(itype) = &req.icon_type {
-        if !matches!(itype.as_str(), "image" | "text" | "lucide") {
-            return Err(AppError::BadRequest("无效的图标类型".into()));
-        }
+    if let Some(mode) = &req.open_mode
+        && !matches!(mode.as_str(), "new_tab" | "current" | "iframe")
+    {
+        return Err(AppError::BadRequest("无效的打开方式".into()));
     }
 
-    let clean_icon_value = match (&req.icon_type, &req.icon_value) {
-        (Some(itype), Some(val)) if itype == "image" && !val.trim().is_empty() => {
-            Some(validate_media_or_http_url(val, "图标地址")?)
-        }
-        (_, Some(val)) => Some(val.trim().to_string()),
-        (_, None) => None,
-    };
-
-    Ok((clean_url, intranet, repo, clean_icon_value))
+    Ok(ValidatedSiteUrls {
+        url,
+        intranet_url,
+        repo_url,
+    })
 }
 
 async fn create_site(
@@ -420,9 +439,21 @@ async fn create_site(
     AdminUser(admin): AdminUser,
     Json(req): Json<UpsertSiteRequest>,
 ) -> AppResult<Json<ApiResponse<NavSite>>> {
-    let mut tx = begin_change(&state.pool).await?;
-    let (clean_url, intranet, repo, clean_icon_value) = validate_site_fields(&req)?;
+    let urls = validate_site_fields(&req)?;
+    let (icon_type, icon_value) = resolve_and_validate_icon(
+        req.icon_type.clone(),
+        req.icon_value.clone(),
+        "text",
+        "",
+        "站点图标",
+    )?;
+    let clean_tags = match &req.tags {
+        Some(t) => validate_tags_list(t)?,
+        None => Vec::new(),
+    };
+    let tags_json = serde_json::to_value(clean_tags).unwrap_or_else(|_| json!([]));
 
+    let mut tx = begin_change(&state.pool).await?;
     let next_order = match req.sort_order {
         Some(v) => v,
         None => {
@@ -434,9 +465,6 @@ async fn create_site(
             max_ord.map(|v| v + 1).unwrap_or(0)
         }
     };
-
-    let tags_json =
-        serde_json::to_value(req.tags.unwrap_or_default()).unwrap_or_else(|_| json!([]));
 
     let site: NavSite = sqlx::query_as(
         r#"
@@ -451,11 +479,11 @@ async fn create_site(
     .bind(req.group_id)
     .bind(req.title.trim())
     .bind(req.description.unwrap_or_default().trim())
-    .bind(&clean_url)
-    .bind(intranet)
-    .bind(repo)
-    .bind(req.icon_type.unwrap_or_else(|| "text".to_string()))
-    .bind(clean_icon_value.unwrap_or_default())
+    .bind(&urls.url)
+    .bind(urls.intranet_url)
+    .bind(urls.repo_url)
+    .bind(icon_type)
+    .bind(icon_value)
     .bind(req.icon_bg.unwrap_or_default().trim())
     .bind(req.card_size.unwrap_or_else(|| "1x1".to_string()))
     .bind(req.open_mode.unwrap_or_else(|| "new_tab".to_string()))
@@ -469,7 +497,7 @@ async fn create_site(
     .map_err(map_site_fk_error)?;
 
     record_snapshot(
-        &mut *tx,
+        &mut tx,
         Some(admin.id),
         format!("变更后：新增站点「{}」", site.title),
     )
@@ -485,8 +513,8 @@ async fn update_site(
     Path(id): Path<i64>,
     Json(req): Json<UpsertSiteRequest>,
 ) -> AppResult<Json<ApiResponse<NavSite>>> {
+    let urls = validate_site_fields(&req)?;
     let mut tx = begin_change(&state.pool).await?;
-    let (clean_url, intranet, repo, clean_icon_value) = validate_site_fields(&req)?;
 
     let existing: NavSite = sqlx::query_as("SELECT * FROM nav_sites WHERE id = $1")
         .bind(id)
@@ -494,12 +522,27 @@ async fn update_site(
         .await?
         .ok_or_else(|| AppError::NotFound("站点不存在".into()))?;
 
-    let tags_json =
-        serde_json::to_value(req.tags.unwrap_or_default()).unwrap_or_else(|_| json!([]));
+    let (icon_type, icon_value) = resolve_and_validate_icon(
+        req.icon_type,
+        req.icon_value,
+        &existing.icon_type,
+        &existing.icon_value,
+        "站点图标",
+    )?;
+    let tags_json = match req.tags {
+        Some(t) => serde_json::to_value(validate_tags_list(&t)?).unwrap_or_else(|_| json!([])),
+        None => existing.tags,
+    };
+    let description = req
+        .description
+        .map(|d| d.trim().to_string())
+        .unwrap_or(existing.description);
 
-    let next_enable_hc = req.enable_health_check.unwrap_or(existing.enable_health_check);
+    let next_enable_hc = req
+        .enable_health_check
+        .unwrap_or(existing.enable_health_check);
     let next_visible = req.is_visible.unwrap_or(existing.is_visible);
-    let reset_health = existing.url != clean_url || !next_enable_hc || !next_visible;
+    let reset_health = existing.url != urls.url || !next_enable_hc || !next_visible;
 
     let site: NavSite = sqlx::query_as(
         r#"
@@ -510,8 +553,8 @@ async fn update_site(
             url = $4,
             intranet_url = $5,
             repo_url = $6,
-            icon_type = COALESCE($7, icon_type),
-            icon_value = COALESCE($8, icon_value),
+            icon_type = $7,
+            icon_value = $8,
             icon_bg = COALESCE($9, icon_bg),
             card_size = COALESCE($10, card_size),
             open_mode = COALESCE($11, open_mode),
@@ -529,12 +572,12 @@ async fn update_site(
     )
     .bind(req.group_id)
     .bind(req.title.trim())
-    .bind(req.description.unwrap_or_default().trim())
-    .bind(&clean_url)
-    .bind(intranet)
-    .bind(repo)
-    .bind(req.icon_type)
-    .bind(clean_icon_value)
+    .bind(description)
+    .bind(&urls.url)
+    .bind(urls.intranet_url)
+    .bind(urls.repo_url)
+    .bind(icon_type)
+    .bind(icon_value)
     .bind(req.icon_bg.map(|s| s.trim().to_string()))
     .bind(req.card_size)
     .bind(req.open_mode)
@@ -551,7 +594,7 @@ async fn update_site(
     .ok_or_else(|| AppError::NotFound("站点不存在".into()))?;
 
     record_snapshot(
-        &mut *tx,
+        &mut tx,
         Some(admin.id),
         format!("变更后：更新站点「{}」", site.title),
     )
@@ -577,7 +620,7 @@ async fn delete_site(
     };
 
     record_snapshot(
-        &mut *tx,
+        &mut tx,
         Some(admin.id),
         format!("删除前备份：删除站点「{title}」"),
     )
@@ -597,13 +640,13 @@ async fn batch_sites(
     AdminUser(admin): AdminUser,
     Json(req): Json<BatchSitesRequest>,
 ) -> AppResult<Json<ApiResponse<u64>>> {
-    let mut tx = begin_change(&state.pool).await?;
     if req.ids.is_empty() {
         return Err(AppError::BadRequest("请先选择至少一个站点".into()));
     }
+    let mut tx = begin_change(&state.pool).await?;
 
     record_snapshot(
-        &mut *tx,
+        &mut tx,
         Some(admin.id),
         format!("批量操作前备份（{}，{} 项）", req.action, req.ids.len()),
     )
@@ -657,6 +700,9 @@ async fn reorder_sites(
     AdminUser(admin): AdminUser,
     Json(req): Json<ReorderSitesRequest>,
 ) -> AppResult<Json<ApiResponse<bool>>> {
+    if req.items.is_empty() {
+        return Ok(ApiResponse::ok(true));
+    }
     let mut tx = begin_change(&state.pool).await?;
     for item in &req.items {
         sqlx::query("UPDATE nav_sites SET group_id = $1, sort_order = $2 WHERE id = $3")
@@ -668,7 +714,7 @@ async fn reorder_sites(
             .map_err(map_site_fk_error)?;
     }
 
-    record_snapshot(&mut *tx, Some(admin.id), "变更后：调整站点拖拽排序").await?;
+    record_snapshot(&mut tx, Some(admin.id), "变更后：调整站点拖拽排序").await?;
     tx.commit().await?;
     Ok(ApiResponse::ok(true))
 }
@@ -772,108 +818,13 @@ async fn get_settings(
     Ok(ApiResponse::ok(map))
 }
 
-const ALLOWED_SETTINGS_KEYS: &[&str] = &[
-    "site_profile",
-    "default_theme",
-    "clock_config",
-    "search_config",
-    "health_check",
-];
-
-fn validate_settings_payload(payload: &Map<String, Value>) -> AppResult<()> {
-    if payload.is_empty() {
-        return Err(AppError::BadRequest("设置内容不能为空".into()));
-    }
-    for (key, value) in payload {
-        if !ALLOWED_SETTINGS_KEYS.contains(&key.as_str()) {
-            return Err(AppError::BadRequest(format!("不支持的设置项: {key}")));
-        }
-        if !value.is_object() {
-            return Err(AppError::BadRequest(format!("设置项 {key} 必须为 JSON 对象")));
-        }
-    }
-
-    if let Some(profile) = payload.get("site_profile").and_then(Value::as_object) {
-        if let Some(layout) = profile.get("layout").and_then(Value::as_str) {
-            if !matches!(layout, "navigation" | "portfolio" | "software" | "custom") {
-                return Err(AppError::BadRequest("不支持的首页布局模式".into()));
-            }
-        }
-        if let Some(gh) = profile
-            .get("github")
-            .and_then(Value::as_str)
-            .filter(|s| !s.trim().is_empty())
-        {
-            validate_http_url(gh, "GitHub 主页")?;
-        }
-        for (k, label) in [("favicon", "网站图标地址"), ("shareImage", "分享封面地址")] {
-            if let Some(u) = profile
-                .get(k)
-                .and_then(Value::as_str)
-                .filter(|s| !s.trim().is_empty())
-            {
-                validate_media_or_http_url(u, label)?;
-            }
-        }
-    }
-
-    if let Some(theme) = payload.get("default_theme").and_then(Value::as_object) {
-        if let Some(wp) = theme
-            .get("wallpaperUrl")
-            .and_then(Value::as_str)
-            .filter(|s| !s.trim().is_empty())
-        {
-            validate_media_or_http_url(wp, "默认壁纸地址")?;
-        }
-        if let Some(cols) = theme.get("columns").and_then(Value::as_i64) {
-            if !(4..=10).contains(&cols) {
-                return Err(AppError::BadRequest("桌面默认列数需在 4 至 10 之间".into()));
-            }
-        }
-        if let Some(size) = theme.get("iconSize").and_then(Value::as_i64) {
-            if !(32..=128).contains(&size) {
-                return Err(AppError::BadRequest("图标尺寸需在 32 至 128 像素之间".into()));
-            }
-        }
-        if let Some(radius) = theme.get("iconRadius").and_then(Value::as_i64) {
-            if !(0..=64).contains(&radius) {
-                return Err(AppError::BadRequest("图标圆角需在 0 至 64 像素之间".into()));
-            }
-        }
-        if let Some(blur) = theme.get("blur").and_then(Value::as_i64) {
-            if !(0..=40).contains(&blur) {
-                return Err(AppError::BadRequest("壁纸模糊度需在 0 至 40 之间".into()));
-            }
-        }
-        if let Some(opacity) = theme.get("maskOpacity").and_then(Value::as_f64) {
-            if !(0.0..=0.95).contains(&opacity) {
-                return Err(AppError::BadRequest("遮罩透明度需在 0 至 0.95 之间".into()));
-            }
-        }
-    }
-
-    if let Some(hc) = payload.get("health_check").and_then(Value::as_object) {
-        if let Some(interval) = hc.get("intervalSeconds").and_then(Value::as_i64) {
-            if !(60..=86_400).contains(&interval) {
-                return Err(AppError::BadRequest("探活间隔需在 60 至 86400 秒之间".into()));
-            }
-        }
-        if let Some(timeout) = hc.get("timeoutMs").and_then(Value::as_i64) {
-            if !(1000..=15_000).contains(&timeout) {
-                return Err(AppError::BadRequest("探活超时需在 1000 至 15000 毫秒之间".into()));
-            }
-        }
-    }
-
-    Ok(())
-}
-
 async fn update_settings(
     State(state): State<AppState>,
     AdminUser(admin): AdminUser,
     Json(payload): Json<Map<String, Value>>,
 ) -> AppResult<Json<ApiResponse<bool>>> {
-    validate_settings_payload(&payload)?;
+    validate_settings_map(&payload, false)?;
+    let updated_health = payload.contains_key("health_check");
 
     let mut tx = begin_change(&state.pool).await?;
     for (key, value) in payload {
@@ -886,8 +837,12 @@ async fn update_settings(
         .await?;
     }
 
-    record_snapshot(&mut *tx, Some(admin.id), "变更后：更新站点全局设置").await?;
+    record_snapshot(&mut tx, Some(admin.id), "变更后：更新站点全局设置").await?;
     tx.commit().await?;
+
+    if updated_health {
+        state.health_check_notify.notify_one();
+    }
     Ok(ApiResponse::ok(true))
 }
 
@@ -905,6 +860,7 @@ async fn restore_snapshot(
     Path(id): Path<i64>,
 ) -> AppResult<Json<ApiResponse<bool>>> {
     restore_snapshot_by_id(&state.pool, id, Some(admin.id)).await?;
+    state.health_check_notify.notify_one();
     Ok(ApiResponse::ok(true))
 }
 
@@ -922,9 +878,10 @@ async fn import_backup(
     Json(payload): Json<BackupPayload>,
 ) -> AppResult<Json<ApiResponse<bool>>> {
     let mut tx = begin_change(&state.pool).await?;
-    record_snapshot(&mut *tx, Some(admin.id), "导入前备份：导入 JSON 配置").await?;
-    restore_from_payload(&mut *tx, &payload).await?;
+    record_snapshot(&mut tx, Some(admin.id), "导入前备份：导入 JSON 配置").await?;
+    restore_from_payload(&mut tx, &payload).await?;
     tx.commit().await?;
+    state.health_check_notify.notify_one();
     Ok(ApiResponse::ok(true))
 }
 
@@ -932,6 +889,11 @@ async fn trigger_health_check(
     State(state): State<AppState>,
     _admin: AdminUser,
 ) -> AppResult<Json<ApiResponse<usize>>> {
+    let Ok(_guard) = state.health_check_running.try_lock() else {
+        return Err(AppError::TooManyRequests(
+            "在线探活正在执行中，请稍候再试".into(),
+        ));
+    };
     let checked = run_health_check_once(&state).await?;
     Ok(ApiResponse::ok(checked))
 }

@@ -33,6 +33,10 @@ impl Drop for PendingFile {
 }
 
 impl SavedReleaseFile {
+    pub fn disk_path(&self) -> Option<&Path> {
+        self.pending.0.as_deref()
+    }
+
     pub fn keep(&mut self) {
         self.pending.0 = None;
     }
@@ -65,6 +69,27 @@ pub fn sanitize_slug(raw: &str) -> String {
     } else {
         trimmed.chars().take(60).collect()
     }
+}
+
+pub fn validate_explicit_slug(raw: &str) -> AppResult<String> {
+    let trimmed = raw.trim().to_lowercase();
+    if trimmed.is_empty() || trimmed.len() > 64 {
+        return Err(AppError::BadRequest(
+            "软件标识长度须在 1 至 64 个字符之间".into(),
+        ));
+    }
+    if trimmed.starts_with('-')
+        || trimmed.ends_with('-')
+        || !trimmed
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        || !trimmed.chars().any(|c| c.is_ascii_alphanumeric())
+    {
+        return Err(AppError::BadRequest(
+            "软件标识仅支持英文字母、数字、连字符和下划线".into(),
+        ));
+    }
+    Ok(trimmed)
 }
 
 pub fn sanitize_display_filename(raw: &str) -> String {
@@ -129,12 +154,11 @@ pub async fn stream_save_release_field(
     let stored_name = format!("{}.{}", Uuid::new_v4(), ext);
     let dest_path = releases_dir.join(&stored_name);
 
-    let pending;
     let mut file = fs::File::create_new(&dest_path)
         .await
         .map_err(|e| AppError::Internal(format!("创建安装包文件失败: {e}")))?;
 
-    pending = PendingFile(Some(dest_path));
+    let pending = PendingFile(Some(dest_path));
     let mut hasher = Sha256::new();
     let mut total: u64 = 0;
 
@@ -166,7 +190,10 @@ pub async fn stream_save_release_field(
         .map_err(|e| AppError::Internal(format!("落盘刷新失败: {e}")))?;
 
     let digest = hasher.finalize();
-    let sha256 = digest.iter().map(|b| format!("{b:02x}")).collect::<String>();
+    let sha256 = digest
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>();
 
     Ok(SavedReleaseFile {
         pending,
@@ -181,11 +208,13 @@ pub async fn remove_release_file_if_local(upload_dir: &Path, source_type: &str, 
     if source_type != "local" {
         return;
     }
-    if let Some(filename) = file_path.strip_prefix("/uploads/releases/") {
-        if !filename.contains('/') && !filename.contains('\\') && !filename.contains("..") {
-            let full = upload_dir.join("releases").join(filename);
-            let _ = fs::remove_file(full).await;
-        }
+    if let Some(filename) = file_path.strip_prefix("/uploads/releases/")
+        && !filename.contains('/')
+        && !filename.contains('\\')
+        && !filename.contains("..")
+    {
+        let full = upload_dir.join("releases").join(filename);
+        let _ = fs::remove_file(full).await;
     }
 }
 
@@ -229,9 +258,18 @@ mod tests {
 
     #[test]
     fn validates_allowed_software_extensions() {
-        assert_eq!(validate_release_extension("MyApp-Setup.exe").unwrap(), "exe");
-        assert_eq!(validate_release_extension("tool-linux.tar.gz").unwrap(), "tar.gz");
-        assert_eq!(validate_release_extension("app.AppImage").unwrap(), "appimage");
+        assert_eq!(
+            validate_release_extension("MyApp-Setup.exe").unwrap(),
+            "exe"
+        );
+        assert_eq!(
+            validate_release_extension("tool-linux.tar.gz").unwrap(),
+            "tar.gz"
+        );
+        assert_eq!(
+            validate_release_extension("app.AppImage").unwrap(),
+            "appimage"
+        );
         assert!(validate_release_extension("evil.php").is_err());
         assert!(validate_release_extension("script.html").is_err());
     }
@@ -240,5 +278,12 @@ mod tests {
     fn sanitizes_slug_and_filename() {
         assert_eq!(sanitize_slug("My Tool v1"), "my-tool-v1");
         assert_eq!(sanitize_display_filename("../../bad/tool.zip"), "tool.zip");
+    }
+
+    #[test]
+    fn explicit_slug_rejects_non_ascii_instead_of_random_uuid() {
+        assert_eq!(validate_explicit_slug("My-App_2").unwrap(), "my-app_2");
+        assert!(validate_explicit_slug("纯中文标识").is_err());
+        assert!(validate_explicit_slug("!!!").is_err());
     }
 }

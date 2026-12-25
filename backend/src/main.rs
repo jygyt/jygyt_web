@@ -7,13 +7,17 @@ mod routes;
 mod services;
 mod state;
 
+use std::net::SocketAddr;
 use std::time::Duration;
 
 use axum::http::{HeaderValue, Method, header};
 use sa_token_plugin_axum::SaTokenLayer;
 use sqlx::postgres::PgPoolOptions;
 use tower_http::{
-    compression::CompressionLayer,
+    compression::{
+        CompressionLayer,
+        predicate::{DefaultPredicate, NotForContentType, Predicate},
+    },
     cors::CorsLayer,
     trace::TraceLayer,
 };
@@ -42,15 +46,11 @@ async fn main() {
         );
     }
 
-    tokio::fs::create_dir_all(config.upload_dir.join("icons"))
-        .await
-        .expect("failed to create icons upload dir");
-    tokio::fs::create_dir_all(config.upload_dir.join("wallpapers"))
-        .await
-        .expect("failed to create wallpapers upload dir");
-    tokio::fs::create_dir_all(config.upload_dir.join("releases"))
-        .await
-        .expect("failed to create releases upload dir");
+    for sub in ["icons", "wallpapers", "screenshots", "releases"] {
+        tokio::fs::create_dir_all(config.upload_dir.join(sub))
+            .await
+            .unwrap_or_else(|e| panic!("failed to create {sub} upload dir: {e}"));
+    }
 
     let pool = PgPoolOptions::new()
         .max_connections(10)
@@ -74,10 +74,13 @@ async fn main() {
     routes::public::spawn_activity_retention_loop(app_state.pool.clone());
 
     let path_auth = build_path_auth_config();
+    let compression = CompressionLayer::new().compress_when(
+        DefaultPredicate::new().and(NotForContentType::new("application/octet-stream")),
+    );
 
     let mut app = routes::api_router()
         .layer(SaTokenLayer::with_path_auth(sa_token_state, path_auth))
-        .layer(CompressionLayer::new())
+        .layer(compression)
         .layer(TraceLayer::new_for_http());
 
     let origins: Vec<HeaderValue> = config
@@ -109,10 +112,13 @@ async fn main() {
 
     tracing::info!(addr = %config.bind_addr, "nav-backend listening");
 
-    axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal())
-        .await
-        .expect("axum server exited with error");
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(shutdown_signal())
+    .await
+    .expect("axum server exited with error");
 }
 
 async fn shutdown_signal() {

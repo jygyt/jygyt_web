@@ -1,6 +1,7 @@
 pub mod admin;
 pub mod auth;
 pub mod public;
+pub mod publish;
 pub mod software;
 
 use axum::Router;
@@ -13,4 +14,5 @@ pub fn api_router() -> Router<AppState> {
         .merge(auth::routes())
         .merge(admin::routes())
         .merge(software::routes())
+        .merge(publish::routes())
 }

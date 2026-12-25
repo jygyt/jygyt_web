@@ -115,15 +115,19 @@ export function SiteGrid({
   }
 
   const desktopCols =
-    columns >= 8
-      ? 'lg:grid-cols-8'
-      : columns === 7
-        ? 'lg:grid-cols-7'
-        : columns === 5
-          ? 'lg:grid-cols-5'
-          : columns <= 4
-            ? 'lg:grid-cols-4'
-            : 'lg:grid-cols-6';
+    columns >= 10
+      ? 'lg:grid-cols-10'
+      : columns === 9
+        ? 'lg:grid-cols-9'
+        : columns === 8
+          ? 'lg:grid-cols-8'
+          : columns === 7
+            ? 'lg:grid-cols-7'
+            : columns === 5
+              ? 'lg:grid-cols-5'
+              : columns <= 4
+                ? 'lg:grid-cols-4'
+                : 'lg:grid-cols-6';
 
   return (
     <div

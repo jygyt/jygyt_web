@@ -73,22 +73,13 @@ export function SiteCard({
     </div>
   );
 
-  // 2x1 / 2x2 重点作品展示卡片
+  // 2x1 / 2x2 重点作品展示卡片（使用拉伸覆盖按钮避免嵌套交互控件，符合 ARIA 规范）
   if (site.cardSize === '2x1' || site.cardSize === '2x2') {
     const isLarge = site.cardSize === '2x2';
     return (
       <article
-        onClick={() => onOpen(site)}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault();
-            onOpen(site);
-          }
-        }}
-        role="button"
-        tabIndex={0}
         title={site.description || site.title}
-        className={`group portal-glass col-span-2 flex cursor-pointer flex-col justify-between rounded-2xl p-4 text-left transition-all duration-180 hover:-translate-y-0.5 hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 ${
+        className={`group portal-glass relative col-span-2 flex flex-col justify-between rounded-2xl p-4 text-left transition-all duration-180 hover:-translate-y-0.5 hover:bg-white/20 focus-within:ring-2 focus-within:ring-emerald-400 ${
           isLarge ? 'row-span-2 min-h-[180px]' : 'min-h-[96px]'
         }`}
       >
@@ -96,7 +87,15 @@ export function SiteCard({
           {iconBox(48)}
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-1.5">
-              <h3 className="truncate text-sm font-semibold text-white">{site.title}</h3>
+              <h3 className="truncate text-sm font-semibold text-white">
+                <button
+                  type="button"
+                  onClick={() => onOpen(site)}
+                  className="cursor-pointer text-left focus:outline-none after:absolute after:inset-0 after:rounded-2xl"
+                >
+                  {site.title}
+                </button>
+              </h3>
               {usingIntranet && (
                 <span className="shrink-0 rounded bg-sky-500/25 px-1.5 py-0.5 text-[10px] font-medium text-sky-200">
                   内网
@@ -128,16 +127,15 @@ export function SiteCard({
                 </span>
               ))}
             </div>
-            <div className="flex shrink-0 items-center gap-1">
+            <div className="relative z-10 flex shrink-0 items-center gap-1">
               {site.repoUrl && (
                 <a
                   href={site.repoUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  onClick={(e) => e.stopPropagation()}
                   aria-label={`查看 ${site.title} 源码仓库`}
                   title="查看源码仓库"
-                  className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-zinc-300 transition-colors hover:bg-white/15 hover:text-white"
+                  className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-zinc-300 transition-colors hover:bg-white/15 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
                 >
                   <Code2 className="size-3" />
                   <span>源码</span>
@@ -146,13 +144,10 @@ export function SiteCard({
               {onReportBroken && (
                 <button
                   type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onReportBroken(site);
-                  }}
+                  onClick={() => onReportBroken(site)}
                   aria-label={`反馈「${site.title}」链接失效`}
                   title="反馈链接失效"
-                  className="inline-flex items-center rounded-md p-1 text-zinc-400 opacity-0 transition-opacity hover:bg-white/15 hover:text-amber-300 focus-visible:opacity-100 group-hover:opacity-100"
+                  className="inline-flex items-center rounded-md p-1 text-zinc-400 opacity-75 transition-opacity hover:bg-white/15 hover:text-amber-300 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 sm:opacity-0 sm:group-hover:opacity-100"
                 >
                   <Flag className="size-3" />
                 </button>
@@ -164,7 +159,7 @@ export function SiteCard({
     );
   }
 
-  // 默认 1x1 极简无边框圆角图标（复刻明航站桌面美学）
+  // 默认 1x1 极简无边框圆角图标
   return (
     <div className="group relative flex flex-col items-center">
       <button
@@ -187,7 +182,7 @@ export function SiteCard({
           onClick={() => onReportBroken(site)}
           aria-label={`反馈「${site.title}」链接失效`}
           title="反馈链接失效"
-          className="absolute right-1 top-1 inline-flex size-5 items-center justify-center rounded-full bg-zinc-950/70 text-zinc-300 opacity-0 transition-opacity hover:bg-zinc-900 hover:text-amber-300 focus-visible:opacity-100 group-hover:opacity-100"
+          className="absolute right-1 top-1 inline-flex size-5 items-center justify-center rounded-full bg-zinc-950/70 text-zinc-300 opacity-75 transition-opacity hover:bg-zinc-900 hover:text-amber-300 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 sm:opacity-0 sm:group-hover:opacity-100"
         >
           <Flag className="size-2.5" />
         </button>

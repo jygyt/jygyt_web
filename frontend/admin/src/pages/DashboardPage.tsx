@@ -4,6 +4,7 @@ import {
   Activity,
   AlertTriangle,
   CheckCircle2,
+  CircleDashed,
   Download,
   FolderKanban,
   Globe,
@@ -143,7 +144,7 @@ export function DashboardPage() {
             {data.totalSites}
           </p>
           <p className="mt-1 text-xs text-muted-foreground">
-            已公开 {data.visibleSites} · 隐藏草稿 {data.totalSites - data.visibleSites}
+            前台公开 {data.visibleSites} · 隐藏/未公开 {data.totalSites - data.visibleSites}
           </p>
         </article>
 
@@ -189,10 +190,15 @@ export function DashboardPage() {
                 <AlertTriangle className="size-3" />
                 {data.healthDown} 异常
               </ToneBadge>
-            ) : (
+            ) : monitoredTotal > 0 ? (
               <ToneBadge tone="success">
                 <CheckCircle2 className="size-3" />
                 健康
+              </ToneBadge>
+            ) : (
+              <ToneBadge tone="neutral">
+                <CircleDashed className="size-3" />
+                待探测
               </ToneBadge>
             )}
           </div>
@@ -237,7 +243,7 @@ export function DashboardPage() {
                 const barHeight = Math.max(4, Math.round((56 * n) / maxViews));
                 return (
                   <div
-                    key={i}
+                    key={`day-${i}`}
                     className="flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-1 text-[10px] text-muted-foreground"
                   >
                     <span className="max-w-full truncate tabular-nums">{n}</span>
@@ -252,19 +258,40 @@ export function DashboardPage() {
             </div>
           </div>
           {[
-            { title: '七日热门作品', rows: activity.sites.filter((s) => s.kind === 'open') },
-            { title: '七日失效反馈', rows: activity.sites.filter((s) => s.kind === 'broken') },
-            { title: '累计下载请求', rows: activity.downloads },
-          ].map(({ title, rows }) => (
+            {
+              title: '七日热门作品',
+              rows: activity.sites.filter((s) => s.kind === 'open'),
+              targetRoute: '/sites' as const,
+            },
+            {
+              title: '七日失效反馈',
+              rows: activity.sites.filter((s) => s.kind === 'broken'),
+              targetRoute: '/sites' as const,
+            },
+            {
+              title: '累计下载请求',
+              rows: activity.downloads,
+              targetRoute: '/software' as const,
+            },
+          ].map(({ title, rows, targetRoute }) => (
             <div key={title} className="rounded-lg border border-border bg-card p-4 text-sm">
               <h2 className="mb-3 font-medium">{title}</h2>
               {!rows.length ? (
                 <p className="text-xs text-muted-foreground">暂无数据</p>
               ) : (
                 <div className="space-y-1.5">
-                  {rows.slice(0, 5).map((row, i) => (
-                    <div className="flex items-center justify-between gap-2 text-xs" key={i}>
-                      <span className="truncate text-foreground">{row.title}</span>
+                  {rows.slice(0, 5).map((row) => (
+                    <div
+                      className="flex items-center justify-between gap-2 text-xs"
+                      key={`${title}-${row.title}`}
+                    >
+                      <Link
+                        to={targetRoute}
+                        search={{ q: row.title }}
+                        className="truncate text-foreground hover:text-primary hover:underline"
+                      >
+                        {row.title}
+                      </Link>
                       <span className="shrink-0 font-mono text-muted-foreground tabular-nums">
                         {row.hits}
                       </span>
@@ -281,7 +308,7 @@ export function DashboardPage() {
         <section className="rounded-lg border border-border bg-card">
           <div className="flex items-center justify-between border-b border-border px-5 py-3.5">
             <h2 className="text-sm font-semibold">探活异常告警</h2>
-            <span className="text-xs text-muted-foreground">仅监控已开启探活的公开站点</span>
+            <span className="text-xs text-muted-foreground">仅监控公开分类下开启探活的站点</span>
           </div>
 
           {data.unhealthySites.length === 0 ? (
@@ -298,7 +325,13 @@ export function DashboardPage() {
                   className="flex items-center justify-between gap-3 px-5 py-3 hover:bg-muted/40"
                 >
                   <div className="min-w-0">
-                    <p className="truncate text-sm font-medium">{site.title}</p>
+                    <Link
+                      to="/sites"
+                      search={{ q: site.title }}
+                      className="block truncate text-sm font-medium hover:text-primary hover:underline"
+                    >
+                      {site.title}
+                    </Link>
                     <p className="truncate text-xs text-muted-foreground">{site.url}</p>
                   </div>
                   <div className="flex shrink-0 items-center gap-3">
@@ -340,7 +373,8 @@ export function DashboardPage() {
                   <span className="absolute -left-[5px] top-1.5 size-2.5 rounded-full bg-primary ring-4 ring-card" />
                   <p className="text-sm font-medium leading-snug">{snap.summary}</p>
                   <p className="mt-0.5 text-xs text-muted-foreground tabular-nums">
-                    {snap.groupCount} 分类 · {snap.siteCount} 作品 · {formatRelativeTime(snap.createdAt)}
+                    {snap.groupCount} 分类 · {snap.siteCount} 作品 ·{' '}
+                    {formatRelativeTime(snap.createdAt)}
                   </p>
                 </li>
               ))}

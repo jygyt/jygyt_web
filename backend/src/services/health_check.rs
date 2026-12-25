@@ -1,9 +1,11 @@
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use chrono::Utc;
 use serde_json::Value;
 use tokio::sync::Semaphore;
+use url::Url;
 
 use crate::error::AppResult;
 use crate::services::meta_fetcher::{build_pinned_client, validate_public_url};
@@ -57,16 +59,22 @@ async fn load_health_check_config(state: &AppState) -> HealthCheckConfig {
 
 pub fn spawn_health_check_loop(state: AppState) {
     tokio::spawn(async move {
-        // 首次启动先短暂等待，避免冷启动压力
-        tokio::time::sleep(Duration::from_secs(30)).await;
+        tokio::select! {
+            _ = tokio::time::sleep(Duration::from_secs(30)) => {}
+            _ = state.health_check_notify.notified() => {}
+        }
         loop {
             let cfg = load_health_check_config(&state).await;
-            if cfg.enabled {
-                if let Err(err) = run_health_check_once_with_timeout(&state, cfg.timeout_ms).await {
-                    tracing::warn!(error = %err, "scheduled health check failed");
-                }
+            if cfg.enabled
+                && let Ok(_guard) = state.health_check_running.try_lock()
+                && let Err(err) = run_health_check_once_with_timeout(&state, cfg.timeout_ms).await
+            {
+                tracing::warn!(error = %err, "scheduled health check failed");
             }
-            tokio::time::sleep(Duration::from_secs(cfg.interval_secs.max(60))).await;
+            tokio::select! {
+                _ = tokio::time::sleep(Duration::from_secs(cfg.interval_secs.max(60))) => {}
+                _ = state.health_check_notify.notified() => {}
+            }
         }
     });
 }
@@ -78,7 +86,14 @@ pub async fn run_health_check_once(state: &AppState) -> AppResult<usize> {
 
 async fn run_health_check_once_with_timeout(state: &AppState, timeout_ms: u64) -> AppResult<usize> {
     let targets: Vec<(i64, String)> = sqlx::query_as(
-        "SELECT id, url FROM nav_sites WHERE enable_health_check = TRUE AND is_visible = TRUE",
+        r#"
+        SELECT s.id, s.url
+        FROM nav_sites s
+        INNER JOIN nav_groups g ON g.id = s.group_id
+        WHERE s.enable_health_check = TRUE
+          AND s.is_visible = TRUE
+          AND g.is_visible = TRUE
+        "#,
     )
     .fetch_all(&state.pool)
     .await?;
@@ -90,10 +105,11 @@ async fn run_health_check_once_with_timeout(state: &AppState, timeout_ms: u64) -
     for (site_id, url) in targets {
         let permit = sem.clone().acquire_owned().await.unwrap();
         let pool = state.pool.clone();
+        let shared_client = state.http_client.clone();
 
         handles.push(tokio::spawn(async move {
             let _permit = permit;
-            let (status, latency) = probe_single(&url, timeout).await;
+            let (status, latency) = probe_single(&shared_client, &url, timeout).await;
             let _ = sqlx::query(
                 "UPDATE nav_sites SET health_status = $1, latency_ms = $2, last_checked_at = $3 WHERE id = $4",
             )
@@ -118,28 +134,45 @@ fn is_healthy_status(status: reqwest::StatusCode) -> bool {
     status.is_success() || status == reqwest::StatusCode::UNAUTHORIZED
 }
 
-async fn send_pinned_probe(raw_url: &str, timeout: Duration, use_get: bool) -> Option<(reqwest::StatusCode, i32)> {
-    let (mut current, mut addrs) = validate_public_url(raw_url).await.ok()?;
+async fn send_pinned_probe(
+    shared_client: &reqwest::Client,
+    initial_url: &Url,
+    initial_addrs: &[SocketAddr],
+    timeout: Duration,
+    use_get: bool,
+) -> Option<(reqwest::StatusCode, i32)> {
+    let mut current = initial_url.clone();
+    let mut addrs = initial_addrs.to_vec();
     let start = Instant::now();
 
     for _ in 0..=MAX_PROBE_REDIRECTS {
-        let client = build_pinned_client(&current, &addrs, timeout).ok()?;
-        let req = if use_get {
-            client.get(current.clone())
+        let is_ip_literal = current
+            .host_str()
+            .is_some_and(|h| h.parse::<IpAddr>().is_ok());
+        let owned_client;
+        let client = if is_ip_literal {
+            shared_client
         } else {
-            client.head(current.clone())
+            owned_client = build_pinned_client(&current, &addrs, timeout).ok()?;
+            &owned_client
+        };
+
+        let req = if use_get {
+            client.get(current.clone()).timeout(timeout)
+        } else {
+            client.head(current.clone()).timeout(timeout)
         };
         let resp = req.send().await.ok()?;
 
-        if resp.status().is_redirection() {
-            if let Some(loc) = resp.headers().get(reqwest::header::LOCATION) {
-                let loc_str = loc.to_str().ok()?;
-                let next = current.join(loc_str).ok()?;
-                let (next_url, next_addrs) = validate_public_url(next.as_str()).await.ok()?;
-                current = next_url;
-                addrs = next_addrs;
-                continue;
-            }
+        if resp.status().is_redirection()
+            && let Some(loc) = resp.headers().get(reqwest::header::LOCATION)
+        {
+            let loc_str = loc.to_str().ok()?;
+            let next = current.join(loc_str).ok()?;
+            let (next_url, next_addrs) = validate_public_url(next.as_str()).await.ok()?;
+            current = next_url;
+            addrs = next_addrs;
+            continue;
         }
 
         return Some((resp.status(), start.elapsed().as_millis() as i32));
@@ -148,19 +181,24 @@ async fn send_pinned_probe(raw_url: &str, timeout: Duration, use_get: bool) -> O
     None
 }
 
-async fn probe_single(raw_url: &str, timeout: Duration) -> (&'static str, Option<i32>) {
-    if validate_public_url(raw_url).await.is_err() {
+async fn probe_single(
+    shared_client: &reqwest::Client,
+    raw_url: &str,
+    timeout: Duration,
+) -> (&'static str, Option<i32>) {
+    let Ok((validated_url, addrs)) = validate_public_url(raw_url).await else {
         return ("unknown", None);
+    };
+
+    if let Some((status, ms)) =
+        send_pinned_probe(shared_client, &validated_url, &addrs, timeout, false).await
+        && is_healthy_status(status)
+    {
+        return ("up", Some(ms));
     }
 
-    if let Some((status, ms)) = send_pinned_probe(raw_url, timeout, false).await {
-        if is_healthy_status(status) {
-            return ("up", Some(ms));
-        }
-    }
-
-    // 部分站点不支持 HEAD（返回 405/403 或连接重置），降级尝试一次 GET
-    match send_pinned_probe(raw_url, timeout, true).await {
+    // 部分站点不支持 HEAD（返回 405/403 或连接重置），复用同一解析结果降级尝试一次 GET
+    match send_pinned_probe(shared_client, &validated_url, &addrs, timeout, true).await {
         Some((status, ms)) if is_healthy_status(status) => ("up", Some(ms)),
         _ => ("down", None),
     }

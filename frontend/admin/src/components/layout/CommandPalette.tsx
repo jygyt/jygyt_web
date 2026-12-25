@@ -52,9 +52,15 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [open, onOpenChange]);
 
-  const go = (to: '/' | '/sites' | '/software' | '/groups' | '/media' | '/snapshots' | '/settings') => {
+  const closeAndReset = () => {
     onOpenChange(false);
     setSearch('');
+  };
+
+  const go = (
+    to: '/' | '/sites' | '/software' | '/groups' | '/media' | '/snapshots' | '/settings',
+  ) => {
+    closeAndReset();
     void navigate({ to });
   };
 
@@ -142,8 +148,11 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
                 {sites.slice(0, 30).map((site) => (
                   <Command.Item
                     key={`site-${site.id}`}
-                    value={`${site.title} ${site.url} ${site.description}`}
-                    onSelect={() => go('/sites')}
+                    value={`${site.title} ${site.url} ${site.description} ${site.tags.join(' ')}`}
+                    onSelect={() => {
+                      closeAndReset();
+                      void navigate({ to: '/sites', search: { q: site.title } });
+                    }}
                     className="flex cursor-pointer items-center justify-between gap-2 rounded-md px-2.5 py-2 text-sm aria-selected:bg-accent"
                   >
                     <span className="flex min-w-0 items-center gap-2">
@@ -165,7 +174,10 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
                   <Command.Item
                     key={`sw-${app.id}`}
                     value={`${app.name} ${app.slug} ${app.summary}`}
-                    onSelect={() => go('/software')}
+                    onSelect={() => {
+                      closeAndReset();
+                      void navigate({ to: '/software', search: { q: app.slug } });
+                    }}
                     className="flex cursor-pointer items-center justify-between gap-2 rounded-md px-2.5 py-2 text-sm aria-selected:bg-accent"
                   >
                     <span className="flex min-w-0 items-center gap-2">

@@ -16,6 +16,7 @@ pub struct AppConfig {
     pub nginx_accel_redirect: bool,
     pub cookie_secure: Option<bool>,
     pub cors_allowed_origins: Vec<String>,
+    pub trusted_proxies: Vec<String>,
 }
 
 /// Percent-encode userinfo components (username/password) for postgres:// and redis:// URLs
@@ -63,7 +64,9 @@ fn build_redis_url_from_env() -> Option<String> {
             return Some(trimmed.to_string());
         }
     }
-    let host = env::var("REDIS_HOST").ok().filter(|v| !v.trim().is_empty())?;
+    let host = env::var("REDIS_HOST")
+        .ok()
+        .filter(|v| !v.trim().is_empty())?;
     let port = env::var("REDIS_PORT").unwrap_or_else(|_| "6379".to_string());
     let db = env::var("REDIS_DB").unwrap_or_else(|_| "0".to_string());
     let password = env::var("REDIS_PASSWORD").unwrap_or_default();
@@ -93,7 +96,8 @@ impl AppConfig {
             .and_then(|v| v.parse().ok())
             .unwrap_or(604_800);
         let admin_username = env::var("ADMIN_USERNAME").unwrap_or_else(|_| "admin".to_string());
-        let admin_password = env::var("ADMIN_PASSWORD").unwrap_or_else(|_| "Admin@2026!".to_string());
+        let admin_password =
+            env::var("ADMIN_PASSWORD").unwrap_or_else(|_| "Admin@2026!".to_string());
         let upload_dir =
             PathBuf::from(env::var("UPLOAD_DIR").unwrap_or_else(|_| "./data/uploads".to_string()));
         let enable_health_check = env::var("ENABLE_HEALTH_CHECK")
@@ -117,6 +121,13 @@ impl AppConfig {
             .filter(|s| !s.is_empty())
             .map(ToString::to_string)
             .collect();
+        let trusted_proxies = env::var("TRUSTED_PROXIES")
+            .unwrap_or_else(|_| "127.0.0.1,::1".to_string())
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToString::to_string)
+            .collect();
 
         Self {
             bind_addr,
@@ -132,6 +143,7 @@ impl AppConfig {
             nginx_accel_redirect,
             cookie_secure,
             cors_allowed_origins,
+            trusted_proxies,
         }
     }
 }
@@ -146,6 +158,9 @@ mod tests {
             encode_userinfo_component("P@ss#w/o?r%d:1!"),
             "P%40ss%23w%2Fo%3Fr%25d%3A1%21"
         );
-        assert_eq!(encode_userinfo_component("safe_Pass-1.2~"), "safe_Pass-1.2~");
+        assert_eq!(
+            encode_userinfo_component("safe_Pass-1.2~"),
+            "safe_Pass-1.2~"
+        );
     }
 }

@@ -3,6 +3,7 @@ import argparse
 from contextlib import contextmanager
 import hashlib
 import json
+import os
 import shutil
 import subprocess
 import tempfile
@@ -55,6 +56,7 @@ def unpack(path, stage):
                 or set(names) != set(files) | {"manifest.json"}):
             raise ValueError("Invalid backup manifest")
         (stage / "uploads").mkdir()
+        os.chmod(stage / "uploads", 0o755)
         for name, expected in files.items():
             parts = name.split("/")
             if name != DUMP and (parts[0] != "uploads" or len(parts) < 2
@@ -64,8 +66,14 @@ def unpack(path, stage):
             if not target.resolve().is_relative_to(stage.resolve()):
                 raise ValueError("Invalid archive path")
             target.parent.mkdir(parents=True, exist_ok=True)
+            if name != DUMP:
+                cur = target.parent
+                while cur != stage and cur.is_relative_to(stage):
+                    os.chmod(cur, 0o755)
+                    cur = cur.parent
             with archive.open(name) as src, target.open("xb") as dst:
                 shutil.copyfileobj(src, dst, 1024 * 1024)
+            os.chmod(target, 0o600 if name == DUMP else 0o644)
             if digest(target) != expected:
                 raise ValueError(f"Checksum mismatch: {name}")
         with (stage / DUMP).open("rb") as src:
@@ -78,10 +86,12 @@ def backup(stage):
     with dump.open("xb") as stream:
         database("pg_dump -Fc --no-owner --no-privileges", stdout=stream)
     BACKUPS.mkdir(exist_ok=True, mode=0o700)
+    os.chmod(BACKUPS, 0o700)
     target = BACKUPS / datetime.now(timezone.utc).strftime("portal-%Y%m%dT%H%M%S%fZ.zip")
     partial = target.with_suffix(".partial")
     try:
         pack(partial, dump, UPLOADS)
+        os.chmod(partial, 0o600)
         partial.rename(target)
     finally:
         partial.unlink(missing_ok=True)

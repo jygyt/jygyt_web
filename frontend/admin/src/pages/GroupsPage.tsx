@@ -1,7 +1,19 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { DndContext, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core';
-import { SortableContext, arrayMove, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
+import {
+  DndContext,
+  PointerSensor,
+  closestCenter,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+} from '@dnd-kit/core';
+import {
+  SortableContext,
+  arrayMove,
+  useSortable,
+  verticalListSortingStrategy,
+} from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import {
   CheckCircle2,
@@ -78,7 +90,7 @@ function SortableGroupRow({
         )}
       </div>
 
-      <div className="flex items-center gap-1 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
+      <div className="flex items-center gap-1 opacity-100 transition-opacity sm:opacity-0 sm:focus-within:opacity-100 sm:group-hover:opacity-100">
         <Tooltip content="编辑分类" side="left">
           <Button variant="ghost" size="icon" aria-label="编辑分类" onClick={() => onEdit(item)}>
             <Pencil className="size-3.5" />
@@ -120,16 +132,22 @@ export function GroupsPage() {
 
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
 
+  const invalidateRelated = () => {
+    void queryClient.invalidateQueries({ queryKey: ['admin-groups'] });
+    void queryClient.invalidateQueries({ queryKey: ['admin-sites'] });
+    void queryClient.invalidateQueries({ queryKey: ['dashboard-stats'] });
+    void queryClient.invalidateQueries({ queryKey: ['admin-snapshots'] });
+  };
+
   const saveMut = useMutation({
     mutationFn: () =>
       editing
-        ? adminApi.updateGroup(editing.id, { name, icon, isVisible })
-        : adminApi.createGroup({ name, icon, isVisible }),
+        ? adminApi.updateGroup(editing.id, { name: name.trim(), icon, isVisible })
+        : adminApi.createGroup({ name: name.trim(), icon, isVisible }),
     onSuccess: () => {
       toast.success(editing ? '分类已更新' : '分类已创建');
       setModalOpen(false);
-      void queryClient.invalidateQueries({ queryKey: ['admin-groups'] });
-      void queryClient.invalidateQueries({ queryKey: ['dashboard-stats'] });
+      invalidateRelated();
     },
     onError: (e: Error) => toast.error(e.message),
   });
@@ -138,8 +156,7 @@ export function GroupsPage() {
     mutationFn: adminApi.deleteGroup,
     onSuccess: () => {
       toast.success('分类已删除');
-      void queryClient.invalidateQueries({ queryKey: ['admin-groups'] });
-      void queryClient.invalidateQueries({ queryKey: ['admin-sites'] });
+      invalidateRelated();
     },
     onError: (e: Error) => toast.error(e.message),
   });
@@ -148,9 +165,12 @@ export function GroupsPage() {
     mutationFn: adminApi.reorderGroups,
     onSuccess: () => {
       toast.success('分类排序已保存');
-      void queryClient.invalidateQueries({ queryKey: ['admin-groups'] });
+      invalidateRelated();
     },
-    onError: (e: Error) => toast.error(e.message),
+    onError: (e: Error) => {
+      toast.error(e.message);
+      setOrdered(groups);
+    },
   });
 
   const openNew = () => {
@@ -232,7 +252,11 @@ export function GroupsPage() {
                     item={g}
                     onEdit={openEdit}
                     onDelete={(target) => {
-                      if (window.confirm(`确认删除分类「${target.name}」及其下的 ${target.siteCount} 个作品吗？`)) {
+                      if (
+                        window.confirm(
+                          `确认删除分类「${target.name}」及其下的 ${target.siteCount} 个作品吗？`,
+                        )
+                      ) {
                         delMut.mutate(target.id);
                       }
                     }}

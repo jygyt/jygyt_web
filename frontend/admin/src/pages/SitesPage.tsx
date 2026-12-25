@@ -53,6 +53,7 @@ import { EmptyState, Skeleton, ToneBadge } from '@/components/ui/primitives';
 import { SiteSheet } from '@/features/sites/SiteSheet';
 import { adminApi, type NavSite } from '@/lib/api';
 import { resolveLucideIcon } from '@/lib/icons';
+import { sitesRoute } from '@/router';
 
 type StatusTab = 'all' | 'visible' | 'hidden' | 'featured';
 
@@ -81,6 +82,7 @@ function SortableSiteTile({ site }: { site: NavSite }) {
 
 export function SitesPage() {
   const queryClient = useQueryClient();
+  const routeSearch = sitesRoute.useSearch();
 
   const { data: groups = [] } = useQuery({
     queryKey: ['admin-groups'],
@@ -94,7 +96,7 @@ export function SitesPage() {
 
   const [statusTab, setStatusTab] = useState<StatusTab>('all');
   const [groupFilter, setGroupFilter] = useState<string>('all');
-  const [search, setSearch] = useState('');
+  const [search, setSearch] = useState(() => routeSearch.q ?? '');
   const [viewMode, setViewMode] = useState<'table' | 'grid'>('table');
   const [sorting, setSorting] = useState<SortingState>([]);
   const [rowSelection, setRowSelection] = useState<RowSelectionState>({});
@@ -105,8 +107,26 @@ export function SitesPage() {
 
   const groupMap = useMemo(() => new Map(groups.map((g) => [g.id, g.name])), [groups]);
 
+  // Sync incoming search query from CommandPalette / Dashboard links
   useEffect(() => {
-    if (!moveTargetGroupId && groups.length > 0) {
+    if (routeSearch.q !== undefined) {
+      setSearch(routeSearch.q);
+    }
+  }, [routeSearch.q]);
+
+  // Clear checked rows whenever filter criteria change so batch actions never target hidden items
+  useEffect(() => {
+    setRowSelection({});
+  }, [statusTab, groupFilter, search]);
+
+  // Ensure moveTargetGroupId always points to an existing group
+  useEffect(() => {
+    if (groups.length === 0) {
+      if (moveTargetGroupId !== '') setMoveTargetGroupId('');
+      return;
+    }
+    const exists = groups.some((g) => String(g.id) === moveTargetGroupId);
+    if (!exists) {
       setMoveTargetGroupId(String(groups[0].id));
     }
   }, [groups, moveTargetGroupId]);
@@ -132,7 +152,9 @@ export function SitesPage() {
         kw &&
         !s.title.toLowerCase().includes(kw) &&
         !s.url.toLowerCase().includes(kw) &&
-        !s.description.toLowerCase().includes(kw)
+        !(s.intranetUrl && s.intranetUrl.toLowerCase().includes(kw)) &&
+        !s.description.toLowerCase().includes(kw) &&
+        !(Array.isArray(s.tags) && s.tags.some((t) => t.toLowerCase().includes(kw)))
       ) {
         return false;
       }
@@ -150,6 +172,7 @@ export function SitesPage() {
     void queryClient.invalidateQueries({ queryKey: ['admin-sites'] });
     void queryClient.invalidateQueries({ queryKey: ['admin-groups'] });
     void queryClient.invalidateQueries({ queryKey: ['dashboard-stats'] });
+    void queryClient.invalidateQueries({ queryKey: ['admin-snapshots'] });
   };
 
   const deleteMut = useMutation({
@@ -313,7 +336,7 @@ export function SitesPage() {
         cell: ({ row }) => {
           const s = row.original;
           return (
-            <div className="flex items-center justify-end gap-0.5 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
+            <div className="flex items-center justify-end gap-0.5 opacity-100 transition-opacity sm:opacity-0 sm:focus-within:opacity-100 sm:group-hover:opacity-100">
               <Tooltip content="编辑" side="left">
                 <Button
                   variant="ghost"
@@ -513,7 +536,7 @@ export function SitesPage() {
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="搜索标题或链接..."
+            placeholder="搜索标题、链接或标签..."
             className="h-8 w-52 rounded-md border border-input bg-background pl-8 pr-2.5 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           />
         </div>

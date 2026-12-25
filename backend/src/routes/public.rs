@@ -8,6 +8,7 @@ use axum::{
     response::Response,
     routing::{get, post},
 };
+use sa_token_plugin_axum::{StpUtil, TokenValue};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
@@ -16,15 +17,16 @@ use tokio_util::io::ReaderStream;
 
 use crate::auth::AdminUser;
 use crate::error::{ApiResponse, AppError, AppResult};
-use crate::models::{NavGroup, NavSite};
+use crate::models::{NavGroup, NavSite, software::SoftwareApp};
 use crate::services::suggest_proxy::fetch_suggestions;
-use crate::state::{AppState, extract_client_ip};
+use crate::state::{AppState, PeerAddr, client_ip_from_req};
 
 const SUGGEST_RATE_WINDOW: Duration = Duration::from_secs(60);
 const SUGGEST_MAX_PER_MIN: usize = 60;
 const ACTIVITY_RATE_WINDOW: Duration = Duration::from_secs(60);
 const ACTIVITY_MAX_PER_MIN: usize = 60;
 const VIEW_DEDUP_COOLDOWN: Duration = Duration::from_secs(300);
+const BROKEN_DEDUP_COOLDOWN: Duration = Duration::from_secs(3600);
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -33,6 +35,7 @@ pub fn routes() -> Router<AppState> {
         .route("/health", get(health))
         .route("/api/public/bootstrap", get(bootstrap))
         .route("/api/public/suggest", get(suggest))
+        .route("/api/public/seo-meta", get(seo_meta))
         // Local dev fallback for Vite proxy (`/uploads/*` -> :3000); Nginx serves `/uploads/` in Docker.
         .route("/uploads/{category}/{filename}", get(serve_local_upload))
 }
@@ -41,7 +44,13 @@ async fn health(State(state): State<AppState>) -> AppResult<Json<Value>> {
     sqlx::query_scalar::<_, i32>("SELECT 1")
         .fetch_one(&state.pool)
         .await?;
-    Ok(Json(json!({ "status": "ok", "db": "up" })))
+    let probe_token = TokenValue::from("__nav_health_probe__");
+    StpUtil::get_token_timeout(&probe_token)
+        .await
+        .map_err(|e| AppError::Internal(format!("会话存储不可用: {e}")))?;
+    Ok(Json(
+        json!({ "status": "ok", "db": "up", "sessionStore": "up" }),
+    ))
 }
 
 #[derive(Debug, Serialize)]
@@ -74,10 +83,235 @@ pub fn compute_etag(bytes: &[u8]) -> String {
     format!("W/\"{hex}\"")
 }
 
-async fn bootstrap(
+fn strip_weak_etag(tag: &str) -> &str {
+    tag.trim().strip_prefix("W/").unwrap_or_else(|| tag.trim())
+}
+
+pub fn etag_matches(req_headers: &HeaderMap, etag: &str) -> bool {
+    let Some(raw) = req_headers
+        .get(header::IF_NONE_MATCH)
+        .and_then(|v| v.to_str().ok())
+    else {
+        return false;
+    };
+    let trimmed = raw.trim();
+    if trimmed == "*" {
+        return true;
+    }
+    let target = strip_weak_etag(etag);
+    trimmed
+        .split(',')
+        .map(strip_weak_etag)
+        .any(|candidate| candidate == target)
+}
+
+fn escape_html(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            _ if ch.is_control() => {}
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+fn is_safe_public_asset(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.contains("..")
+        || trimmed.contains('\\')
+        || trimmed
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '"' | '\'' | '<' | '>' | ' '))
+    {
+        return false;
+    }
+    trimmed.starts_with("/uploads/")
+        || trimmed.starts_with("http://")
+        || trimmed.starts_with("https://")
+}
+
+pub fn render_seo_head_html(
+    title: &str,
+    description: &str,
+    keywords: Option<&str>,
+    og_image: Option<&str>,
+    favicon: Option<&str>,
+) -> String {
+    let safe_title = escape_html(title.trim());
+    let mut html = format!(
+        "<title>{safe_title}</title>\n<meta property=\"og:title\" content=\"{safe_title}\" />"
+    );
+
+    let desc_trimmed = description.trim();
+    if !desc_trimmed.is_empty() {
+        let safe_desc = escape_html(desc_trimmed);
+        html.push_str(&format!(
+            "\n<meta name=\"description\" content=\"{safe_desc}\" />\n<meta property=\"og:description\" content=\"{safe_desc}\" />"
+        ));
+    }
+
+    if let Some(kw) = keywords.map(str::trim).filter(|s| !s.is_empty()) {
+        let safe_kw = escape_html(kw);
+        html.push_str(&format!(
+            "\n<meta name=\"keywords\" content=\"{safe_kw}\" />"
+        ));
+    }
+
+    if let Some(img) = og_image.map(str::trim).filter(|s| is_safe_public_asset(s)) {
+        let safe_img = escape_html(img);
+        html.push_str(&format!(
+            "\n<meta property=\"og:image\" content=\"{safe_img}\" />"
+        ));
+    }
+
+    if let Some(icon) = favicon.map(str::trim).filter(|s| is_safe_public_asset(s)) {
+        let safe_icon = escape_html(icon);
+        html.push_str(&format!("\n<link rel=\"icon\" href=\"{safe_icon}\" />"));
+    }
+
+    html
+}
+
+fn percent_decode_segment(seg: &str) -> String {
+    let bytes = seg.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let (Some(hi), Some(lo)) = (
+                (bytes[i + 1] as char).to_digit(16),
+                (bytes[i + 2] as char).to_digit(16),
+            )
+        {
+            out.push(((hi << 4) | lo) as u8);
+            i += 3;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8(out).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
+}
+
+#[derive(Debug, Deserialize)]
+struct SeoMetaQuery {
+    path: Option<String>,
+}
+
+async fn seo_meta(
     State(state): State<AppState>,
-    req_headers: HeaderMap,
+    headers: HeaderMap,
+    Query(query): Query<SeoMetaQuery>,
 ) -> AppResult<Response> {
+    let raw_uri = headers
+        .get("x-original-uri")
+        .and_then(|v| v.to_str().ok())
+        .or(query.path.as_deref())
+        .unwrap_or("/");
+    let pathname = raw_uri.split('?').next().unwrap_or("/").trim();
+
+    let profile: Value =
+        sqlx::query_scalar("SELECT value FROM site_settings WHERE key = 'site_profile'")
+            .fetch_optional(&state.pool)
+            .await?
+            .unwrap_or_else(|| json!({}));
+
+    let site_title = profile
+        .get("title")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or("个人作品与资源导航站");
+    let site_desc = profile
+        .get("subtitle")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| {
+            profile
+                .get("intro")
+                .and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty())
+        })
+        .unwrap_or("");
+    let keywords = profile.get("keywords").and_then(Value::as_str);
+    let share_image = profile.get("shareImage").and_then(Value::as_str);
+    let favicon = profile.get("favicon").and_then(Value::as_str);
+
+    let html = if pathname.is_empty() || pathname == "/" || pathname == "/index.html" {
+        render_seo_head_html(site_title, site_desc, keywords, share_image, favicon)
+    } else if pathname == "/software" || pathname == "/software/" {
+        let full_title = format!("软件下载 · {site_title}");
+        render_seo_head_html(&full_title, site_desc, keywords, share_image, favicon)
+    } else if let Some(rest) = pathname.strip_prefix("/software/") {
+        let seg = rest.trim_end_matches('/');
+        if seg.is_empty() || seg.contains('/') {
+            let not_found_title = format!("页面不存在 · {site_title}");
+            render_seo_head_html(&not_found_title, site_desc, None, share_image, favicon)
+        } else {
+            let slug = percent_decode_segment(seg);
+            let app_opt = sqlx::query_as::<_, SoftwareApp>(
+                "SELECT a.* FROM software_apps a JOIN software_links l ON l.app_id = a.id
+                 WHERE l.slug = $1 AND a.is_visible",
+            )
+            .bind(&slug)
+            .fetch_optional(&state.pool)
+            .await?;
+
+            if let Some(app) = app_opt {
+                let full_title = format!("{} · 软件下载 · {site_title}", app.name);
+                let short_desc: String = if !app.summary.trim().is_empty() {
+                    app.summary.clone()
+                } else if !app.description.trim().is_empty() {
+                    app.description.chars().take(160).collect()
+                } else {
+                    site_desc.to_string()
+                };
+                let app_og = app
+                    .showcase
+                    .get("screenshots")
+                    .and_then(Value::as_array)
+                    .and_then(|arr| {
+                        arr.iter()
+                            .filter_map(Value::as_str)
+                            .find(|s| is_safe_public_asset(s))
+                    })
+                    .or_else(|| {
+                        (app.icon_type == "image" && is_safe_public_asset(&app.icon_value))
+                            .then_some(app.icon_value.as_str())
+                    })
+                    .or(share_image);
+                render_seo_head_html(&full_title, &short_desc, keywords, app_og, favicon)
+            } else {
+                let missing_title = format!("软件不存在或已下架 · {site_title}");
+                render_seo_head_html(&missing_title, site_desc, None, share_image, favicon)
+            }
+        }
+    } else {
+        let not_found_title = format!("页面不存在 · {site_title}");
+        render_seo_head_html(&not_found_title, site_desc, None, share_image, favicon)
+    };
+
+    let mut res = Response::builder()
+        .status(StatusCode::OK)
+        .body(Body::from(html))
+        .map_err(|e| AppError::Internal(e.to_string()))?;
+    res.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("text/html; charset=utf-8"),
+    );
+    res.headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    Ok(res)
+}
+
+async fn bootstrap(State(state): State<AppState>, req_headers: HeaderMap) -> AppResult<Response> {
     let setting_rows: Vec<(String, Value)> = sqlx::query_as(
         "SELECT key, value FROM site_settings WHERE key IN ('site_profile','default_theme','search_config','clock_config') ORDER BY key",
     )
@@ -128,11 +362,7 @@ async fn bootstrap(
     let body = serde_json::to_vec(&envelope).map_err(|e| AppError::Internal(e.to_string()))?;
     let etag = compute_etag(&body);
 
-    if req_headers
-        .get(header::IF_NONE_MATCH)
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|v| v.trim() == etag)
-    {
+    if etag_matches(&req_headers, &etag) {
         let mut res = Response::builder()
             .status(StatusCode::NOT_MODIFIED)
             .body(Body::empty())
@@ -140,10 +370,8 @@ async fn bootstrap(
         if let Ok(hv) = HeaderValue::from_str(&etag) {
             res.headers_mut().insert(header::ETAG, hv);
         }
-        res.headers_mut().insert(
-            header::CACHE_CONTROL,
-            HeaderValue::from_static("no-cache"),
-        );
+        res.headers_mut()
+            .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
         return Ok(res);
     }
 
@@ -158,10 +386,8 @@ async fn bootstrap(
     if let Ok(hv) = HeaderValue::from_str(&etag) {
         res.headers_mut().insert(header::ETAG, hv);
     }
-    res.headers_mut().insert(
-        header::CACHE_CONTROL,
-        HeaderValue::from_static("no-cache"),
-    );
+    res.headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
     Ok(res)
 }
 
@@ -173,14 +399,17 @@ struct SuggestQuery {
 
 async fn suggest(
     State(state): State<AppState>,
+    peer: PeerAddr,
     headers: HeaderMap,
     Query(params): Query<SuggestQuery>,
 ) -> AppResult<Json<ApiResponse<Vec<String>>>> {
-    let ip = extract_client_ip(&headers);
+    let ip = client_ip_from_req(&headers, peer, &state);
     {
         let mut limiter = state.suggest_limiter.lock().await;
         if !limiter.check_and_record(ip, SUGGEST_RATE_WINDOW, SUGGEST_MAX_PER_MIN) {
-            return Err(AppError::TooManyRequests("搜索联想请求过于频繁，请稍后再试".into()));
+            return Err(AppError::TooManyRequests(
+                "搜索联想请求过于频繁，请稍后再试".into(),
+            ));
         }
     }
 
@@ -192,6 +421,7 @@ async fn suggest(
 
 async fn activity(
     State(state): State<AppState>,
+    peer: PeerAddr,
     headers: HeaderMap,
     Path((kind, target)): Path<(String, i64)>,
 ) -> AppResult<Json<ApiResponse<bool>>> {
@@ -199,7 +429,7 @@ async fn activity(
         return Ok(ApiResponse::ok(false));
     }
 
-    let ip = extract_client_ip(&headers);
+    let ip = client_ip_from_req(&headers, peer, &state);
     {
         let mut limiter = state.activity_limiter.lock().await;
         if !limiter.check_and_record(ip.clone(), ACTIVITY_RATE_WINDOW, ACTIVITY_MAX_PER_MIN) {
@@ -213,8 +443,8 @@ async fn activity(
             return Ok(ApiResponse::ok(false));
         }
     } else if kind == "broken" {
-        let mut cooldown = state.view_cooldown.lock().await;
-        if !cooldown.allow(format!("broken:{ip}:{target}"), Duration::from_secs(3600)) {
+        let mut cooldown = state.broken_cooldown.lock().await;
+        if !cooldown.allow(format!("broken:{ip}:{target}"), BROKEN_DEDUP_COOLDOWN) {
             return Ok(ApiResponse::ok(false));
         }
     }
@@ -287,7 +517,7 @@ async fn serve_local_upload(
     if category == "releases" {
         return Err(AppError::Forbidden("禁止直接访问安装包目录".into()));
     }
-    if !matches!(category.as_str(), "icons" | "wallpapers") {
+    if !matches!(category.as_str(), "icons" | "wallpapers" | "screenshots") {
         return Err(AppError::NotFound("文件不存在".into()));
     }
     if filename.is_empty()
@@ -351,4 +581,47 @@ async fn serve_local_upload(
         );
     }
     Ok(res)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn etag_matches_multi_value_lists_and_wildcard() {
+        let mut h = HeaderMap::new();
+        h.insert(
+            header::IF_NONE_MATCH,
+            HeaderValue::from_static("W/\"old123\", W/\"abc456\", \"other\""),
+        );
+        assert!(etag_matches(&h, "W/\"abc456\""));
+        assert!(!etag_matches(&h, "W/\"missing\""));
+
+        let mut wild = HeaderMap::new();
+        wild.insert(header::IF_NONE_MATCH, HeaderValue::from_static("*"));
+        assert!(etag_matches(&wild, "W/\"anything\""));
+    }
+
+    #[test]
+    fn seo_head_html_escapes_special_chars_and_rejects_unsafe_asset_urls() {
+        let html = render_seo_head_html(
+            "工具 <script>alert(1)</script>",
+            "简介 \"引号\" & 符号",
+            Some("Rust, 导航"),
+            Some("javascript:alert(1)"),
+            Some("/uploads/icons/logo.png"),
+        );
+        assert!(html.contains("<title>工具 &lt;script&gt;alert(1)&lt;/script&gt;</title>"));
+        assert!(html.contains("content=\"简介 &quot;引号&quot; &amp; 符号\""));
+        assert!(!html.contains("javascript:alert"));
+        assert!(html.contains("href=\"/uploads/icons/logo.png\""));
+    }
+
+    #[test]
+    fn percent_decode_segment_preserves_ampersand_plus_and_utf8() {
+        assert_eq!(
+            percent_decode_segment("tool%20%E5%B7%A5%E5%85%B7&beta+1"),
+            "tool 工具&beta+1"
+        );
+    }
 }

@@ -1,4 +1,5 @@
 import {
+  Link,
   Outlet,
   lazyRouteComponent,
   createRootRoute,
@@ -6,7 +7,10 @@ import {
   createRouter,
   redirect,
 } from '@tanstack/react-router';
+import { Compass } from 'lucide-react';
 import { AdminShell } from '@/components/layout/AdminShell';
+import { Button } from '@/components/ui/button';
+import { EmptyState } from '@/components/ui/primitives';
 import { adminApi, type UserProfile } from '@/lib/api';
 
 const DashboardPage = lazyRouteComponent(() => import('@/pages/DashboardPage'), 'DashboardPage');
@@ -18,8 +22,26 @@ const SitesPage = lazyRouteComponent(() => import('@/pages/SitesPage'), 'SitesPa
 const SnapshotsPage = lazyRouteComponent(() => import('@/pages/SnapshotsPage'), 'SnapshotsPage');
 const SoftwarePage = lazyRouteComponent(() => import('@/pages/SoftwarePage'), 'SoftwarePage');
 
+function AdminNotFound() {
+  return (
+    <div className="rounded-lg border border-border bg-card py-12">
+      <EmptyState
+        icon={<Compass className="size-5" />}
+        title="未找到该管理页面"
+        description="你访问的后台路由不存在或已被移除。"
+        action={
+          <Button size="sm" asChild>
+            <Link to="/">返回概览仪表盘</Link>
+          </Button>
+        }
+      />
+    </div>
+  );
+}
+
 const rootRoute = createRootRoute({
   component: () => <Outlet />,
+  notFoundComponent: AdminNotFound,
 });
 
 const loginRoute = createRoute({
@@ -29,7 +51,7 @@ const loginRoute = createRoute({
     ...(typeof search.redirect === 'string' ? { redirect: search.redirect } : {}),
   }),
   beforeLoad: async () => {
-    const user = await adminApi.me();
+    const user = await adminApi.meCached();
     if (user) {
       throw redirect({ to: '/' });
     }
@@ -41,7 +63,7 @@ const authLayoutRoute = createRoute({
   getParentRoute: () => rootRoute,
   id: '_authenticated',
   beforeLoad: async ({ location }): Promise<{ user: UserProfile }> => {
-    const user = await adminApi.me();
+    const user = await adminApi.meCached();
     if (!user) {
       const target = location.href;
       throw redirect({
@@ -55,6 +77,7 @@ const authLayoutRoute = createRoute({
     const { user } = authLayoutRoute.useRouteContext();
     return <AdminShell user={user} />;
   },
+  notFoundComponent: AdminNotFound,
 });
 
 const dashboardRoute = createRoute({
@@ -63,15 +86,21 @@ const dashboardRoute = createRoute({
   component: DashboardPage,
 });
 
-const sitesRoute = createRoute({
+export const sitesRoute = createRoute({
   getParentRoute: () => authLayoutRoute,
   path: '/sites',
+  validateSearch: (search: Record<string, unknown>): { q?: string } => ({
+    ...(typeof search.q === 'string' && search.q.trim() ? { q: search.q.trim() } : {}),
+  }),
   component: SitesPage,
 });
 
-const softwareRoute = createRoute({
+export const softwareRoute = createRoute({
   getParentRoute: () => authLayoutRoute,
   path: '/software',
+  validateSearch: (search: Record<string, unknown>): { q?: string } => ({
+    ...(typeof search.q === 'string' && search.q.trim() ? { q: search.q.trim() } : {}),
+  }),
   component: SoftwarePage,
 });
 
@@ -93,9 +122,18 @@ const snapshotsRoute = createRoute({
   component: SnapshotsPage,
 });
 
-const settingsRoute = createRoute({
+export const settingsRoute = createRoute({
   getParentRoute: () => authLayoutRoute,
   path: '/settings',
+  validateSearch: (
+    search: Record<string, unknown>,
+  ): { section?: 'profile' | 'theme' | 'clock' | 'health' | 'security' } => {
+    const s = search.section;
+    if (s === 'profile' || s === 'theme' || s === 'clock' || s === 'health' || s === 'security') {
+      return { section: s };
+    }
+    return {};
+  },
   component: SettingsPage,
 });
 
@@ -115,6 +153,7 @@ const routeTree = rootRoute.addChildren([
 export const router = createRouter({
   routeTree,
   basepath: '/admin',
+  defaultNotFoundComponent: AdminNotFound,
 });
 
 declare module '@tanstack/react-router' {

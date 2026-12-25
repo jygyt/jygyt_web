@@ -29,7 +29,6 @@ pub enum AppError {
     BadRequest(String),
     #[error("{0}")]
     Unauthorized(String),
-    #[allow(dead_code)]
     #[error("{0}")]
     Forbidden(String),
     #[error("{0}")]

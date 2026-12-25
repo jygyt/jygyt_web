@@ -1,3 +1,4 @@
+use std::cmp::Reverse;
 use std::collections::HashSet;
 use std::path::Path;
 
@@ -33,7 +34,8 @@ pub async fn save_uploaded_media(
     bytes: &[u8],
 ) -> AppResult<String> {
     let (subdir, max_size) = match category {
-        "wallpaper" | "screenshot" => ("wallpapers", MAX_WALLPAPER_UPLOAD),
+        "wallpaper" => ("wallpapers", MAX_WALLPAPER_UPLOAD),
+        "screenshot" => ("screenshots", MAX_WALLPAPER_UPLOAD),
         _ => ("icons", MAX_ICON_UPLOAD),
     };
 
@@ -47,8 +49,9 @@ pub async fn save_uploaded_media(
         )));
     }
 
-    let ext = detect_safe_image_ext(bytes, content_type)
-        .ok_or_else(|| AppError::BadRequest("仅支持 PNG、JPG、WebP、ICO、SVG 图片格式".into()))?;
+    let ext = detect_safe_image_ext(bytes, content_type).ok_or_else(|| {
+        AppError::BadRequest("仅支持 PNG、JPG、WebP、GIF、ICO、SVG 图片格式".into())
+    })?;
 
     let dir = upload_dir.join(subdir);
     fs::create_dir_all(&dir)
@@ -68,7 +71,7 @@ pub async fn list_media_files(pool: &PgPool, upload_dir: &Path) -> AppResult<Vec
     let referenced = collect_referenced_paths(pool).await?;
     let mut items = Vec::new();
 
-    for subdir in ["icons", "wallpapers", "releases"] {
+    for subdir in ["icons", "wallpapers", "screenshots", "releases"] {
         let dir = upload_dir.join(subdir);
         let Ok(mut rd) = fs::read_dir(&dir).await else {
             continue;
@@ -105,7 +108,7 @@ pub async fn list_media_files(pool: &PgPool, upload_dir: &Path) -> AppResult<Vec
         }
     }
 
-    items.sort_by(|a, b| b.modified_at.cmp(&a.modified_at));
+    items.sort_by_key(|a| Reverse(a.modified_at));
     Ok(items)
 }
 
@@ -119,6 +122,8 @@ pub async fn delete_media_file(
         ("icons", name)
     } else if let Some(name) = trimmed.strip_prefix("/uploads/wallpapers/") {
         ("wallpapers", name)
+    } else if let Some(name) = trimmed.strip_prefix("/uploads/screenshots/") {
+        ("screenshots", name)
     } else if let Some(name) = trimmed.strip_prefix("/uploads/releases/") {
         ("releases", name)
     } else {
@@ -134,16 +139,20 @@ pub async fn delete_media_file(
         return Err(AppError::BadRequest("非法文件名".into()));
     }
 
-    // Serialize against concurrent navigation/settings writes to avoid deleting freshly referenced files.
+    // Serialize against concurrent navigation, settings, and software writes.
     let mut tx = begin_change(pool).await?;
-    let referenced = collect_referenced_paths_conn(&mut *tx).await?;
+    let referenced = collect_referenced_paths_conn(&mut tx).await?;
     if referenced.contains(trimmed) {
-        return Err(AppError::BadRequest("该素材正在被站点、软件或历史快照引用，无法删除".into()));
+        return Err(AppError::BadRequest(
+            "该素材正在被站点、软件或历史快照引用，无法删除".into(),
+        ));
     }
 
     let full = upload_dir.join(subdir).join(filename);
     if subdir == "releases" && !old_enough(&full).await {
-        return Err(AppError::BadRequest("仅可清理超过 24 小时的未引用安装包".into()));
+        return Err(AppError::BadRequest(
+            "仅可清理超过 24 小时的未引用安装包".into(),
+        ));
     }
     if fs::try_exists(&full).await.unwrap_or(false) {
         fs::remove_file(&full)
@@ -167,7 +176,11 @@ pub async fn cleanup_orphan_media(pool: &PgPool, upload_dir: &Path) -> AppResult
     let all = list_media_files(pool, upload_dir).await?;
     let mut removed = 0usize;
     for item in all {
-        if item.can_batch_cleanup && delete_media_file(pool, upload_dir, &item.path).await.is_ok() {
+        if item.can_batch_cleanup
+            && delete_media_file(pool, upload_dir, &item.path)
+                .await
+                .is_ok()
+        {
             removed += 1;
         }
     }
@@ -221,10 +234,10 @@ async fn collect_referenced_paths_conn(
     .await?;
     for (val,) in settings_rows {
         for key in ["favicon", "shareImage", "wallpaperUrl"] {
-            if let Some(url) = val.get(key).and_then(|v| v.as_str()) {
-                if url.starts_with("/uploads/") {
-                    set.insert(url.to_string());
-                }
+            if let Some(url) = val.get(key).and_then(|v| v.as_str())
+                && url.starts_with("/uploads/")
+            {
+                set.insert(url.to_string());
             }
         }
     }

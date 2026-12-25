@@ -11,29 +11,56 @@ import { Input, Textarea } from '@/components/ui/input';
 import { adminApi, type AdminGroupItem, type NavSite } from '@/lib/api';
 import { LUCIDE_ICON_NAMES, resolveLucideIcon } from '@/lib/icons';
 
+function isValidHttpUrl(v: string): boolean {
+  if (!/^https?:\/\/.+/i.test(v)) return false;
+  try {
+    const parsed = new URL(v);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+const requiredHttpUrl = z
+  .string()
+  .trim()
+  .min(1, '请输入访问链接')
+  .refine(isValidHttpUrl, '请输入以 http:// 或 https:// 开头的合法链接');
+
 const optionalHttpUrl = z
   .string()
   .trim()
-  .refine((v) => v === '' || /^https?:\/\/.+/i.test(v), '请输入以 http:// 或 https:// 开头的链接')
+  .refine((v) => v === '' || isValidHttpUrl(v), '请输入以 http:// 或 https:// 开头的合法链接')
   .default('');
 
-const siteSchema = z.object({
-  groupId: z.coerce.number().min(1, '请选择所属分类'),
-  title: z.string().trim().min(1, '请输入站点标题').max(128, '标题不能超过 128 个字符'),
-  description: z.string().max(2000, '简介不能超过 2000 个字符').default(''),
-  url: z.string().trim().url('请输入合法的 http/https 链接'),
-  intranetUrl: optionalHttpUrl,
-  repoUrl: optionalHttpUrl,
-  iconType: z.enum(['image', 'text', 'lucide']).default('text'),
-  iconValue: z.string().default(''),
-  iconBg: z.string().default('#059669'),
-  cardSize: z.enum(['1x1', '2x1', '2x2']).default('1x1'),
-  openMode: z.enum(['new_tab', 'current', 'iframe']).default('new_tab'),
-  tagsText: z.string().default(''),
-  isFeatured: z.boolean().default(false),
-  enableHealthCheck: z.boolean().default(false),
-  isVisible: z.boolean().default(true),
-});
+const siteSchema = z
+  .object({
+    groupId: z.coerce.number().min(1, '请选择所属分类'),
+    title: z.string().trim().min(1, '请输入站点标题').max(128, '标题不能超过 128 个字符'),
+    description: z.string().max(2000, '简介不能超过 2000 个字符').default(''),
+    url: requiredHttpUrl,
+    intranetUrl: optionalHttpUrl,
+    repoUrl: optionalHttpUrl,
+    iconType: z.enum(['image', 'text', 'lucide']).default('text'),
+    iconValue: z.string().default(''),
+    iconBg: z.string().trim().max(32, '图标底色不能超过 32 个字符').default('#059669'),
+    cardSize: z.enum(['1x1', '2x1', '2x2']).default('1x1'),
+    openMode: z.enum(['new_tab', 'current', 'iframe']).default('new_tab'),
+    tagsText: z.string().default(''),
+    isFeatured: z.boolean().default(false),
+    enableHealthCheck: z.boolean().default(false),
+    isVisible: z.boolean().default(true),
+  })
+  .superRefine((val, ctx) => {
+    const iconVal = val.iconValue.trim();
+    if (val.iconType === 'image' && iconVal && !/^(\/uploads\/|https?:\/\/)/i.test(iconVal)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['iconValue'],
+        message: '图片图标请使用 /uploads/ 路径或 http(s):// 链接',
+      });
+    }
+  });
 
 type SiteFormValues = z.infer<typeof siteSchema>;
 
@@ -144,7 +171,7 @@ export function SiteSheet({ open, site, groups, onOpenChange, onSaved }: SiteShe
     try {
       const res = await adminApi.uploadFile('icon', file);
       form.setValue('iconType', 'image');
-      form.setValue('iconValue', res.path);
+      form.setValue('iconValue', res.path, { shouldValidate: true });
       toast.success('图标上传成功');
     } catch (e) {
       toast.error(e instanceof Error ? e.message : '上传失败');
@@ -284,7 +311,7 @@ export function SiteSheet({ open, site, groups, onOpenChange, onSaved }: SiteShe
 
               <div className="space-y-1.5">
                 <label className="text-xs font-medium text-muted-foreground">
-                  标签（逗号分隔）
+                  标签（逗号分隔，最多 20 个）
                 </label>
                 <Input placeholder="自研, 开源, Rust" {...form.register('tagsText')} />
               </div>
@@ -307,7 +334,11 @@ export function SiteSheet({ open, site, groups, onOpenChange, onSaved }: SiteShe
                       form.setValue('iconType', next);
                       if (next === 'lucide' && !LUCIDE_ICON_NAMES.includes(curVal)) {
                         form.setValue('iconValue', 'Compass');
-                      } else if (next === 'text' && (/^(\/uploads\/|https?:\/\/)/i.test(curVal) || LUCIDE_ICON_NAMES.includes(curVal))) {
+                      } else if (
+                        next === 'text' &&
+                        (/^(\/uploads\/|https?:\/\/)/i.test(curVal) ||
+                          LUCIDE_ICON_NAMES.includes(curVal))
+                      ) {
                         form.setValue('iconValue', '');
                       } else if (next === 'image' && LUCIDE_ICON_NAMES.includes(curVal)) {
                         form.setValue('iconValue', '');
@@ -380,6 +411,7 @@ export function SiteSheet({ open, site, groups, onOpenChange, onSaved }: SiteShe
                 ) : (
                   <div className="flex items-center gap-2">
                     <Input
+                      maxLength={iconType === 'text' ? 32 : 2048}
                       {...form.register('iconValue')}
                       placeholder={iconType === 'image' ? '/uploads/icons/...' : ''}
                     />
@@ -411,6 +443,11 @@ export function SiteSheet({ open, site, groups, onOpenChange, onSaved }: SiteShe
                     )}
                   </div>
                 )}
+                {form.formState.errors.iconValue && (
+                  <p className="text-xs text-destructive">
+                    {form.formState.errors.iconValue.message}
+                  </p>
+                )}
                 {iconType === 'image' && iconValue && (
                   <div className="mt-2 flex items-center gap-2">
                     <img
@@ -429,12 +466,21 @@ export function SiteSheet({ open, site, groups, onOpenChange, onSaved }: SiteShe
                   <div className="flex items-center gap-2">
                     <input
                       type="color"
-                      value={form.watch('iconBg') || '#059669'}
+                      value={/^#[0-9a-fA-F]{6}$/.test(form.watch('iconBg')) ? form.watch('iconBg') : '#059669'}
                       onChange={(e) => form.setValue('iconBg', e.target.value)}
                       className="h-9 w-12 cursor-pointer rounded border border-input bg-card p-1"
                     />
-                    <Input {...form.register('iconBg')} className="max-w-[140px] font-mono text-xs" />
+                    <Input
+                      maxLength={32}
+                      {...form.register('iconBg')}
+                      className="max-w-[140px] font-mono text-xs"
+                    />
                   </div>
+                  {form.formState.errors.iconBg && (
+                    <p className="text-xs text-destructive">
+                      {form.formState.errors.iconBg.message}
+                    </p>
+                  )}
                 </div>
               )}
             </section>
@@ -444,12 +490,6 @@ export function SiteSheet({ open, site, groups, onOpenChange, onSaved }: SiteShe
               <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
                 扩展链接与状态
               </p>
-
-              {groups.length === 0 && (
-                <div className="rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-600 dark:text-amber-300">
-                  当前还没有任何分类，请先在「分类管理」中创建一个分类后再添加站点。
-                </div>
-              )}
 
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1.5">

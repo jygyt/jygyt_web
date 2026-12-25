@@ -79,6 +79,8 @@ export interface SoftwareRelease {
   id: number;
   appId: number;
   version: string;
+  versionCode?: number | null;
+  channel?: 'stable' | 'beta';
   platform: 'windows' | 'macos' | 'linux' | 'android' | 'ios' | 'all';
   arch: string;
   sourceType: 'local' | 'external';

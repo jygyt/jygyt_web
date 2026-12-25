@@ -7,28 +7,41 @@ use crate::state::AppState;
 const CACHE_TTL: Duration = Duration::from_secs(600);
 const MAX_CACHE_ENTRIES: usize = 500;
 
+pub fn normalize_suggest_engine(raw: &str) -> &'static str {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "baidu" => "baidu",
+        "google" => "google",
+        _ => "bing",
+    }
+}
+
 pub async fn fetch_suggestions(state: &AppState, engine: &str, query: &str) -> Vec<String> {
     let q = query.trim();
     if q.is_empty() || q.chars().count() > 64 {
         return Vec::new();
     }
 
-    let cache_key = format!("{engine}:{q}");
+    let norm_engine = normalize_suggest_engine(engine);
+    let cache_key = format!("{norm_engine}:{q}");
     {
         let cache = state.suggest_cache.read().await;
-        if let Some((ts, items)) = cache.get(&cache_key) {
-            if ts.elapsed() < CACHE_TTL {
-                return items.clone();
-            }
+        if let Some((ts, items)) = cache.get(&cache_key)
+            && ts.elapsed() < CACHE_TTL
+        {
+            return items.clone();
         }
     }
 
-    let items = match engine {
+    let fetched = match norm_engine {
         "baidu" => fetch_baidu(&state.http_client, q).await,
         "google" => fetch_google(&state.http_client, q).await,
         _ => fetch_bing(&state.http_client, q).await,
-    }
-    .unwrap_or_default();
+    };
+
+    // Only cache successful upstream responses so transient timeouts do not poison cache for 10m.
+    let Some(items) = fetched else {
+        return Vec::new();
+    };
 
     {
         let mut cache = state.suggest_cache.write().await;
@@ -59,6 +72,9 @@ async fn fetch_bing(client: &reqwest::Client, q: &str) -> Option<Vec<String>> {
         .send()
         .await
         .ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
     let json: Value = resp.json().await.ok()?;
     let arr = json.get(1)?.as_array()?;
     Some(
@@ -76,6 +92,9 @@ async fn fetch_google(client: &reqwest::Client, q: &str) -> Option<Vec<String>> 
         .send()
         .await
         .ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
     let json: Value = resp.json().await.ok()?;
     let arr = json.get(1)?.as_array()?;
     Some(
@@ -93,6 +112,9 @@ async fn fetch_baidu(client: &reqwest::Client, q: &str) -> Option<Vec<String>> {
         .send()
         .await
         .ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
     let json: Value = resp.json().await.ok()?;
     let arr = json.get(1)?.as_array()?;
     Some(
@@ -101,4 +123,17 @@ async fn fetch_baidu(client: &reqwest::Client, q: &str) -> Option<Vec<String>> {
             .take(8)
             .collect(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::normalize_suggest_engine;
+
+    #[test]
+    fn normalizes_unknown_suggest_engines_to_bing_to_prevent_cache_pollution() {
+        assert_eq!(normalize_suggest_engine("google"), "google");
+        assert_eq!(normalize_suggest_engine("BAIDU"), "baidu");
+        assert_eq!(normalize_suggest_engine("bing"), "bing");
+        assert_eq!(normalize_suggest_engine("random-attacker-key-99"), "bing");
+    }
 }

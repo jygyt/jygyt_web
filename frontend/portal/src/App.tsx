@@ -93,8 +93,8 @@ export function App() {
   const [retryDetail, setRetryDetail] = useState(0);
 
   const detailAppRef = useRef<SoftwareApp | null>(null);
+  const detailLoadedRetryRef = useRef<number>(-1);
   const reportedBrokenRef = useRef<Set<number>>(new Set());
-  const defaultLayoutAppliedRef = useRef(false);
 
   const route = useMemo(() => parseRoute(locationState.pathname), [locationState.pathname]);
   const detailSlug = route.kind === 'software_detail' ? route.slug : null;
@@ -115,12 +115,10 @@ export function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
-  // Load bootstrap settings/groups/sites on mount (including direct visits to /software/:slug)
   useEffect(() => {
     void load();
   }, [load]);
 
-  // Keep pathname & search synchronized with browser back/forward
   useEffect(() => {
     const sync = () =>
       setLocationState({
@@ -131,30 +129,42 @@ export function App() {
     return () => window.removeEventListener('popstate', sync);
   }, []);
 
+  // Synchronize active view with URL route, query params, and configured homepage layout
   useEffect(() => {
     if (route.kind === 'software_list') {
       setActiveGroupId('software');
-    } else if (route.kind === 'home') {
-      const groupParam = new URLSearchParams(locationState.search).get('group');
+      return;
+    }
+    if (route.kind === 'home') {
+      const sp = new URLSearchParams(locationState.search);
+      const viewParam = sp.get('view');
+      const groupParam = sp.get('group');
       const parsedGroup = groupParam ? Number(groupParam) : NaN;
-      if (Number.isInteger(parsedGroup) && parsedGroup > 0) {
-        setActiveGroupId(parsedGroup);
+
+      if (viewParam === 'all') {
+        setActiveGroupId('all');
+      } else if (Number.isInteger(parsedGroup) && parsedGroup > 0) {
+        if (!loading && groups.length > 0 && !groups.some((g) => g.id === parsedGroup)) {
+          window.history.replaceState(null, '', '/');
+          setLocationState({ pathname: '/', search: '' });
+          setActiveGroupId(settings.site_profile?.layout === 'software' ? 'software' : 'all');
+        } else {
+          setActiveGroupId(parsedGroup);
+        }
+      } else if (settings.site_profile?.layout === 'software') {
+        setActiveGroupId('software');
       } else {
         setActiveGroupId('all');
       }
     }
-  }, [route.kind, locationState.search, setActiveGroupId]);
-
-  // Apply configured homepage layout when landing on `/` without an explicit `?group=` param
-  useEffect(() => {
-    const layout = settings.site_profile?.layout;
-    if (!layout || defaultLayoutAppliedRef.current) return;
-    defaultLayoutAppliedRef.current = true;
-    const hasExplicitGroup = new URLSearchParams(locationState.search).has('group');
-    if (route.kind === 'home' && !hasExplicitGroup && layout === 'software') {
-      setActiveGroupId('software');
-    }
-  }, [route.kind, locationState.search, settings.site_profile?.layout, setActiveGroupId]);
+  }, [
+    route.kind,
+    locationState.search,
+    loading,
+    groups,
+    settings.site_profile?.layout,
+    setActiveGroupId,
+  ]);
 
   // Apply site head metadata when not on software detail page
   useEffect(() => {
@@ -194,12 +204,16 @@ export function App() {
   useEffect(() => {
     if (!detailSlug) {
       detailAppRef.current = null;
+      detailLoadedRetryRef.current = -1;
       setDetailApp(null);
       setDetailError(null);
       setDetailBusy(false);
       return;
     }
-    if (detailAppRef.current?.slug === detailSlug && retryDetail === 0) {
+    if (
+      detailAppRef.current?.slug === detailSlug &&
+      detailLoadedRetryRef.current === retryDetail
+    ) {
       return;
     }
     const controller = new AbortController();
@@ -222,6 +236,7 @@ export function App() {
         if (result.code !== 0) throw new Error();
         const loaded = result.data as SoftwareApp;
         detailAppRef.current = loaded;
+        detailLoadedRetryRef.current = retryDetail;
         setDetailApp(loaded);
         if (loaded.slug !== detailSlug) {
           const canonical = `/software/${encodeURIComponent(loaded.slug)}`;
@@ -252,8 +267,15 @@ export function App() {
   const minimalMode = preferredMinimal && activeGroupId !== 'software';
 
   const selectView = (view: ActiveNavView) => {
+    const isSoftwareDefault = settings.site_profile?.layout === 'software';
     const nextUrl =
-      view === 'software' ? '/software' : typeof view === 'number' ? `/?group=${view}` : '/';
+      view === 'software'
+        ? '/software'
+        : typeof view === 'number'
+          ? `/?group=${view}`
+          : isSoftwareDefault
+            ? '/?view=all'
+            : '/';
     const currentUrl = `${window.location.pathname}${window.location.search}`;
     if (currentUrl !== nextUrl) {
       window.history.pushState(null, '', nextUrl);
@@ -332,8 +354,8 @@ export function App() {
 
   const footer =
     (profile?.icp || profile?.footerNote) && (
-      <footer className="hidden pb-4 text-center text-xs text-zinc-300/75 sm:block">
-        <div className="flex items-center justify-center gap-3">
+      <footer className="px-4 pb-4 text-center text-xs text-zinc-300/75">
+        <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1">
           {profile.icp && (
             <a
               href="https://beian.miit.gov.cn/"
