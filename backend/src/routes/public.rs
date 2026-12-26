@@ -8,7 +8,7 @@ use axum::{
     response::Response,
     routing::{get, post},
 };
-use sa_token_plugin_axum::{StpUtil, TokenValue};
+use sa_token_plugin_axum::{SaTokenError, StpUtil, TokenValue};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
@@ -40,14 +40,22 @@ pub fn routes() -> Router<AppState> {
         .route("/uploads/{category}/{filename}", get(serve_local_upload))
 }
 
+fn check_session_probe_result(res: Result<Option<i64>, SaTokenError>) -> AppResult<()> {
+    match res {
+        Ok(_)
+        | Err(
+            SaTokenError::TokenNotFound | SaTokenError::TokenExpired | SaTokenError::TokenInactive,
+        ) => Ok(()),
+        Err(e) => Err(AppError::Internal(format!("会话存储不可用: {e}"))),
+    }
+}
+
 async fn health(State(state): State<AppState>) -> AppResult<Json<Value>> {
     sqlx::query_scalar::<_, i32>("SELECT 1")
         .fetch_one(&state.pool)
         .await?;
     let probe_token = TokenValue::from("__nav_health_probe__");
-    StpUtil::get_token_timeout(&probe_token)
-        .await
-        .map_err(|e| AppError::Internal(format!("会话存储不可用: {e}")))?;
+    check_session_probe_result(StpUtil::get_token_timeout(&probe_token).await)?;
     Ok(Json(
         json!({ "status": "ok", "db": "up", "sessionStore": "up" }),
     ))
@@ -623,5 +631,19 @@ mod tests {
             percent_decode_segment("tool%20%E5%B7%A5%E5%85%B7&beta+1"),
             "tool 工具&beta+1"
         );
+    }
+
+    #[test]
+    fn session_probe_treats_missing_probe_token_as_healthy_and_storage_errors_as_unhealthy() {
+        assert!(check_session_probe_result(Ok(Some(60))).is_ok());
+        assert!(check_session_probe_result(Ok(None)).is_ok());
+        assert!(check_session_probe_result(Err(SaTokenError::TokenNotFound)).is_ok());
+        assert!(check_session_probe_result(Err(SaTokenError::TokenExpired)).is_ok());
+        assert!(check_session_probe_result(Err(SaTokenError::TokenInactive)).is_ok());
+        assert!(
+            check_session_probe_result(Err(SaTokenError::StorageError("redis down".into())))
+                .is_err()
+        );
+        assert!(check_session_probe_result(Err(SaTokenError::NotInitialized)).is_err());
     }
 }
