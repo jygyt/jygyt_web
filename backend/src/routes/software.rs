@@ -307,7 +307,9 @@ async fn check_update(
     let platform = query.platform.trim().to_lowercase();
     validate_platform(&platform)?;
     if query.version_code <= 0 {
-        return Err(AppError::BadRequest("versionCode 必须为大于 0 的整数".into()));
+        return Err(AppError::BadRequest(
+            "versionCode 必须为大于 0 的整数".into(),
+        ));
     }
     let channel_raw = query
         .channel
@@ -1275,10 +1277,9 @@ pub async fn ingest_uploaded_release(
                 }
             }
             "minSupportedCode" => {
-                let raw = field
-                    .text()
-                    .await
-                    .map_err(|e| AppError::BadRequest(format!("读取 minSupportedCode 失败: {e}")))?;
+                let raw = field.text().await.map_err(|e| {
+                    AppError::BadRequest(format!("读取 minSupportedCode 失败: {e}"))
+                })?;
                 if let Some(code) = parse_optional_i32_field(&raw, "minSupportedCode")? {
                     min_supported_code = Some(code);
                 }
@@ -1392,9 +1393,7 @@ pub async fn ingest_uploaded_release(
         )));
     }
 
-    if is_visible
-        && let Some(code) = version_code
-    {
+    if is_visible && let Some(code) = version_code {
         check_duplicate_version_code(
             &mut tx,
             app_id,
@@ -1516,9 +1515,7 @@ async fn create_external_release(
     );
 
     let mut tx = lock_app(&state.pool, app_id).await?;
-    if is_visible
-        && let Some(code) = version_code
-    {
+    if is_visible && let Some(code) = version_code {
         check_duplicate_version_code(&mut tx, app_id, &platform, &arch, channel, code, None)
             .await?;
     }
@@ -1628,9 +1625,7 @@ async fn update_release(
         )?;
     }
 
-    if eff_is_visible
-        && let Some(code) = eff_version_code
-    {
+    if eff_is_visible && let Some(code) = eff_version_code {
         check_duplicate_version_code(
             &mut tx,
             previous.app_id,

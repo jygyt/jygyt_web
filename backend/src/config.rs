@@ -5,6 +5,7 @@ use std::path::PathBuf;
 pub struct AppConfig {
     pub bind_addr: String,
     pub database_url: String,
+    pub db_max_connections: u32,
     pub redis_url: Option<String>,
     pub sa_token_storage: String,
     pub sa_token_timeout_secs: i64,
@@ -83,10 +84,18 @@ fn build_redis_url_from_env() -> Option<String> {
     }
 }
 
+pub fn parse_db_max_connections(raw: Option<&str>) -> u32 {
+    raw.and_then(|v| v.trim().parse::<u32>().ok())
+        .map(|n| n.clamp(1, 100))
+        .unwrap_or(10)
+}
+
 impl AppConfig {
     pub fn from_env() -> Self {
         let bind_addr = env::var("BIND_ADDR").unwrap_or_else(|_| "0.0.0.0:3000".to_string());
         let database_url = build_database_url_from_env();
+        let db_max_connections =
+            parse_db_max_connections(env::var("DB_MAX_CONNECTIONS").ok().as_deref());
         let redis_url = build_redis_url_from_env();
         let sa_token_storage = env::var("SA_TOKEN_STORAGE")
             .unwrap_or_else(|_| "redis".to_string())
@@ -132,6 +141,7 @@ impl AppConfig {
         Self {
             bind_addr,
             database_url,
+            db_max_connections,
             redis_url,
             sa_token_storage,
             sa_token_timeout_secs,
@@ -150,7 +160,7 @@ impl AppConfig {
 
 #[cfg(test)]
 mod tests {
-    use super::encode_userinfo_component;
+    use super::{encode_userinfo_component, parse_db_max_connections};
 
     #[test]
     fn percent_encodes_special_password_characters() {
@@ -162,5 +172,15 @@ mod tests {
             encode_userinfo_component("safe_Pass-1.2~"),
             "safe_Pass-1.2~"
         );
+    }
+
+    #[test]
+    fn db_max_connections_parses_defaults_and_clamps_bounds() {
+        assert_eq!(parse_db_max_connections(None), 10);
+        assert_eq!(parse_db_max_connections(Some("")), 10);
+        assert_eq!(parse_db_max_connections(Some("invalid")), 10);
+        assert_eq!(parse_db_max_connections(Some("0")), 1);
+        assert_eq!(parse_db_max_connections(Some("25")), 25);
+        assert_eq!(parse_db_max_connections(Some("500")), 100);
     }
 }

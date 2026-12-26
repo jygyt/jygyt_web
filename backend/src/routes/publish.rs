@@ -42,7 +42,10 @@ pub fn routes() -> Router<AppState> {
             "/api/admin/publish-tokens",
             get(list_publish_tokens).post(create_publish_token),
         )
-        .route("/api/admin/publish-tokens/{id}", delete(revoke_publish_token))
+        .route(
+            "/api/admin/publish-tokens/{id}",
+            delete(revoke_publish_token),
+        )
         .merge(publish_route)
 }
 

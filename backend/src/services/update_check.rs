@@ -68,9 +68,7 @@ pub fn validate_optional_package_name(raw: Option<String>) -> AppResult<Option<S
                 "包名格式不正确，请使用反向域名格式（如 com.example.app）".into(),
             ));
         };
-        if !first.is_ascii_alphabetic()
-            || !chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
-        {
+        if !first.is_ascii_alphabetic() || !chars.all(|c| c.is_ascii_alphanumeric() || c == '_') {
             return Err(AppError::BadRequest(
                 "包名格式不正确，各段须以英文字母开头且仅包含字母、数字和下划线".into(),
             ));
@@ -106,8 +104,9 @@ pub fn validate_external_update_policy(
     if !update_enabled {
         return Ok(());
     }
-    let parsed = Url::parse(url.trim())
-        .map_err(|_| AppError::BadRequest("启用自动更新的外部版本必须提供有效的 HTTPS 链接".into()))?;
+    let parsed = Url::parse(url.trim()).map_err(|_| {
+        AppError::BadRequest("启用自动更新的外部版本必须提供有效的 HTTPS 链接".into())
+    })?;
     if !parsed.scheme().eq_ignore_ascii_case("https") {
         return Err(AppError::BadRequest(
             "启用自动更新的外部版本仅支持 https:// 下载链接".into(),
@@ -174,7 +173,8 @@ pub fn select_update(
             if !is_valid_sha256(&r.sha256) {
                 return false;
             }
-            if r.source_type == "external" && !r.file_path.to_ascii_lowercase().starts_with("https://")
+            if r.source_type == "external"
+                && !r.file_path.to_ascii_lowercase().starts_with("https://")
             {
                 return false;
             }
@@ -200,12 +200,9 @@ pub fn select_update(
         exact_platform
     };
 
-    let normalized_req: Vec<String> = requested_arches
-        .iter()
-        .map(|a| normalize_arch(a))
-        .collect();
-    let any_only = normalized_req.is_empty()
-        || (normalized_req.len() == 1 && normalized_req[0] == "any");
+    let normalized_req: Vec<String> = requested_arches.iter().map(|a| normalize_arch(a)).collect();
+    let any_only =
+        normalized_req.is_empty() || (normalized_req.len() == 1 && normalized_req[0] == "any");
 
     let compatible: Vec<(&SoftwareRelease, usize)> = platform_pool
         .into_iter()
@@ -281,6 +278,7 @@ mod tests {
         Utc.timestamp_opt(1_700_000_000 + secs, 0).unwrap()
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn make_release(
         id: i64,
         version: &str,
@@ -414,7 +412,10 @@ mod tests {
         assert!(res.has_update);
         assert_eq!(res.release_id, Some(2));
         assert_eq!(res.version_code, Some(11));
-        assert_eq!(res.download_path.as_deref(), Some("/api/public/downloads/2"));
+        assert_eq!(
+            res.download_path.as_deref(),
+            Some("/api/public/downloads/2")
+        );
 
         // Same versionCode breaks tie by requested arch priority > universal > any.
         let res_tie = select_update(
@@ -470,7 +471,11 @@ mod tests {
 
         // Stable ignores beta AND does not fall back to platform="all" when an android release exists.
         let stable = select_update(
-            &[stable_v10.clone(), beta_v11.clone(), all_platform_v20.clone()],
+            &[
+                stable_v10.clone(),
+                beta_v11.clone(),
+                all_platform_v20.clone(),
+            ],
             "android",
             &arches,
             5,
@@ -509,7 +514,13 @@ mod tests {
         assert_eq!(beta_sees_stable.release_id, Some(4));
 
         // When no eligible release exists for requested platform, falls back to "all".
-        let fallback = select_update(&[all_platform_v20], "linux", &["x64".to_string()], 5, "stable");
+        let fallback = select_update(
+            &[all_platform_v20],
+            "linux",
+            &["x64".to_string()],
+            5,
+            "stable",
+        );
         assert!(fallback.has_update);
         assert_eq!(fallback.release_id, Some(3));
     }
@@ -669,7 +680,14 @@ mod tests {
 
         let arches = parse_arch_list(Some("arm64"));
         let res = select_update(
-            &[http_ext, bad_sha_ext, disabled, hidden, no_code, valid_https_ext],
+            &[
+                http_ext,
+                bad_sha_ext,
+                disabled,
+                hidden,
+                no_code,
+                valid_https_ext,
+            ],
             "android",
             &arches,
             10,
@@ -682,7 +700,9 @@ mod tests {
     #[test]
     fn validates_external_update_policy_package_name_channel_version_code_and_v_prefix() {
         // When update_enabled is false, external release policy allows http/missing hash/no code.
-        assert!(validate_external_update_policy("http://example.com/a.exe", "", None, false).is_ok());
+        assert!(
+            validate_external_update_policy("http://example.com/a.exe", "", None, false).is_ok()
+        );
 
         // When update_enabled is true, all checks apply.
         assert!(
@@ -762,7 +782,10 @@ mod tests {
         assert!(validate_channel("nightly").is_err());
 
         assert_eq!(validate_version_code(None, "versionCode").unwrap(), None);
-        assert_eq!(validate_version_code(Some(5), "versionCode").unwrap(), Some(5));
+        assert_eq!(
+            validate_version_code(Some(5), "versionCode").unwrap(),
+            Some(5)
+        );
         assert!(validate_version_code(Some(0), "versionCode").is_err());
         assert!(validate_version_code(Some(-1), "versionCode").is_err());
 

@@ -271,7 +271,9 @@ impl<'a> StringPool<'a> {
         } else {
             Ok(bytes.len() == expected.len() * 2
                 && bytes
-                    .chunks_exact(2)
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
                     .zip(expected.bytes())
                     .all(|(pair, b)| pair[0] == b && pair[1] == 0))
         }
@@ -287,8 +289,10 @@ impl<'a> StringPool<'a> {
             Ok(Some(Cow::Borrowed(s)))
         } else {
             let units: Vec<u16> = bytes
-                .chunks_exact(2)
-                .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|&pair| u16::from_le_bytes(pair))
                 .collect();
             let s = String::from_utf16(&units).map_err(|_| bad_axml("UTF-16 字符串编码非法"))?;
             Ok(Some(Cow::Owned(s)))
@@ -473,9 +477,7 @@ fn parse_manifest_element(
         };
 
         let name_usize = usize::try_from(attr_name_idx).ok();
-        let res_id = name_usize
-            .and_then(|idx| resource_ids.get(idx))
-            .copied();
+        let res_id = name_usize.and_then(|idx| resource_ids.get(idx)).copied();
 
         if res_id == Some(ATTR_VERSION_NAME) {
             version_name_attr = Some(val);
@@ -890,11 +892,7 @@ mod tests {
                 version_name: "5.0.0".into(),
                 version_code: 500,
                 detected_arch: "universal".into(),
-                abis: vec![
-                    "arm64-v8a".into(),
-                    "armeabi-v7a".into(),
-                    "x86_64".into(),
-                ],
+                abis: vec!["arm64-v8a".into(), "armeabi-v7a".into(), "x86_64".into(),],
             }
         );
     }
@@ -929,10 +927,18 @@ mod tests {
         );
 
         let cases = [
-            (vec!["lib/armeabi-v7a/libcore.so"], "armv7", vec!["armeabi-v7a"]),
+            (
+                vec!["lib/armeabi-v7a/libcore.so"],
+                "armv7",
+                vec!["armeabi-v7a"],
+            ),
             (vec!["lib/x86_64/libcore.so"], "x64", vec!["x86_64"]),
             (vec!["lib/x86/libcore.so"], "x86", vec!["x86"]),
-            (vec!["classes.dex", "lib/arm64-v8a/readme.txt"], "universal", vec![]),
+            (
+                vec!["classes.dex", "lib/arm64-v8a/readme.txt"],
+                "universal",
+                vec![],
+            ),
         ];
 
         for (entries, expected_arch, expected_abis) in cases {
@@ -991,17 +997,26 @@ mod tests {
         // Non-ZIP
         let non_zip = TempFile::new("apk");
         std::fs::write(&non_zip.0, b"not a zip archive").unwrap();
-        assert!(matches!(parse_apk_file(&non_zip.0), Err(AppError::BadRequest(_))));
+        assert!(matches!(
+            parse_apk_file(&non_zip.0),
+            Err(AppError::BadRequest(_))
+        ));
 
         // Missing AndroidManifest.xml
         let no_manifest = TempFile::new("apk");
         write_apk(&no_manifest.0, None, &["classes.dex"]);
-        assert!(matches!(parse_apk_file(&no_manifest.0), Err(AppError::BadRequest(_))));
+        assert!(matches!(
+            parse_apk_file(&no_manifest.0),
+            Err(AppError::BadRequest(_))
+        ));
 
         // Malformed AXML header
         let bad_axml = TempFile::new("apk");
         write_apk(&bad_axml.0, Some(b"<manifest/>"), &[]);
-        assert!(matches!(parse_apk_file(&bad_axml.0), Err(AppError::BadRequest(_))));
+        assert!(matches!(
+            parse_apk_file(&bad_axml.0),
+            Err(AppError::BadRequest(_))
+        ));
 
         // Truncated chunk size
         let truncated_axml = TempFile::new("apk");
@@ -1033,7 +1048,10 @@ mod tests {
         );
         trunc.truncate(20);
         write_apk(&truncated_axml.0, Some(&trunc), &[]);
-        assert!(matches!(parse_apk_file(&truncated_axml.0), Err(AppError::BadRequest(_))));
+        assert!(matches!(
+            parse_apk_file(&truncated_axml.0),
+            Err(AppError::BadRequest(_))
+        ));
 
         // Zero versionCode
         let zero_vc = TempFile::new("apk");
@@ -1064,7 +1082,10 @@ mod tests {
             &[],
         );
         write_apk(&zero_vc.0, Some(&zero_axml), &[]);
-        assert!(matches!(parse_apk_file(&zero_vc.0), Err(AppError::BadRequest(_))));
+        assert!(matches!(
+            parse_apk_file(&zero_vc.0),
+            Err(AppError::BadRequest(_))
+        ));
 
         // Non-zero versionCodeMajor
         let major_vc = TempFile::new("apk");
@@ -1103,7 +1124,10 @@ mod tests {
         write_apk(&major_vc.0, Some(&major_axml), &[]);
         match parse_apk_file(&major_vc.0) {
             Err(AppError::BadRequest(msg)) => {
-                assert!(msg.contains("versionCodeMajor"), "unexpected message: {msg}");
+                assert!(
+                    msg.contains("versionCodeMajor"),
+                    "unexpected message: {msg}"
+                );
             }
             other => panic!("expected BadRequest mentioning versionCodeMajor, got {other:?}"),
         }
@@ -1131,7 +1155,10 @@ mod tests {
             &[],
         );
         write_apk(&no_pkg.0, Some(&no_pkg_axml), &[]);
-        assert!(matches!(parse_apk_file(&no_pkg.0), Err(AppError::BadRequest(_))));
+        assert!(matches!(
+            parse_apk_file(&no_pkg.0),
+            Err(AppError::BadRequest(_))
+        ));
 
         // Missing versionName
         let no_vn = TempFile::new("apk");
@@ -1156,7 +1183,10 @@ mod tests {
             &[],
         );
         write_apk(&no_vn.0, Some(&no_vn_axml), &[]);
-        assert!(matches!(parse_apk_file(&no_vn.0), Err(AppError::BadRequest(_))));
+        assert!(matches!(
+            parse_apk_file(&no_vn.0),
+            Err(AppError::BadRequest(_))
+        ));
     }
 
     #[test]
@@ -1169,7 +1199,10 @@ mod tests {
         zip.write_all(&vec![0u8; 4 * 1024 * 1024 + 1]).unwrap();
         zip.finish().unwrap();
 
-        assert!(matches!(parse_apk_file(&big.0), Err(AppError::BadRequest(_))));
+        assert!(matches!(
+            parse_apk_file(&big.0),
+            Err(AppError::BadRequest(_))
+        ));
     }
 
     #[test]
@@ -1242,7 +1275,13 @@ mod tests {
             (0i32, 0i32, 4i32, TYPE_STRING, 4u32),
             (0i32, 1i32, -1i32, TYPE_INT_DEC, 420u32),
             // Unrelated attribute whose name & value point to the invalid aliased entry.
-            (0i32, bad_idx as i32, bad_idx as i32, TYPE_STRING, bad_idx as u32),
+            (
+                0i32,
+                bad_idx as i32,
+                bad_idx as i32,
+                TYPE_STRING,
+                bad_idx as u32,
+            ),
         ] {
             encoded_attrs.extend_from_slice(&ns.to_le_bytes());
             encoded_attrs.extend_from_slice(&name_idx.to_le_bytes());
@@ -1324,7 +1363,7 @@ mod tests {
         // Zero out high bytes to make valid UTF-16LE 'A' chars, and place an unpaired surrogate
         // inside the entry to verify unrelated entries are never UTF-16 decoded.
         let giant_start = giant_offset as usize + 4;
-        for pair in pool_data[giant_start..].chunks_exact_mut(2) {
+        for pair in pool_data[giant_start..].as_chunks_mut::<2>().0 {
             pair[1] = 0x00;
         }
         let last_unit = pool_data.len() - 2;

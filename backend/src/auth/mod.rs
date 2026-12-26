@@ -1,4 +1,5 @@
 use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
 use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier, password_hash::SaltString};
 use axum::extract::FromRequestParts;
@@ -14,12 +15,34 @@ use sqlx::PgPool;
 use crate::config::AppConfig;
 use crate::error::{AppError, AppResult};
 use crate::models::SysUser;
-use crate::state::AppState;
+use crate::state::{AppState, BoundedRateLimiter, PeerAddr, client_ip_from_req};
 
 pub const TOKEN_NAME: &str = "sa_token";
 pub const PUBLISH_TOKEN_PREFIX: &str = "jyg_pub_";
 pub const MIN_PASSWORD_CHARS: usize = 8;
 pub const MAX_PASSWORD_CHARS: usize = 128;
+pub const PUBLISH_AUTH_WINDOW: Duration = Duration::from_secs(15 * 60);
+pub const PUBLISH_AUTH_MAX_FAILED: usize = 20;
+
+pub fn check_publish_auth_limit(
+    limiter: &mut BoundedRateLimiter,
+    client_ip: &str,
+) -> AppResult<()> {
+    if limiter.is_limited(client_ip, PUBLISH_AUTH_WINDOW, PUBLISH_AUTH_MAX_FAILED) {
+        return Err(AppError::TooManyRequests(
+            "发布令牌鉴权失败次数过多，请 15 分钟后再试".into(),
+        ));
+    }
+    Ok(())
+}
+
+pub fn record_publish_auth_failure(limiter: &mut BoundedRateLimiter, client_ip: &str) {
+    limiter.record(client_ip.to_string(), PUBLISH_AUTH_WINDOW);
+}
+
+pub fn clear_publish_auth_failures(limiter: &mut BoundedRateLimiter, client_ip: &str) {
+    limiter.clear(client_ip);
+}
 
 static DUMMY_HASH: OnceLock<String> = OnceLock::new();
 
@@ -135,11 +158,22 @@ impl FromRequestParts<AppState> for PublishTokenAuth {
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
-        let raw_token = extract_bearer_token(&parts.headers)
-            .ok_or_else(|| AppError::Unauthorized("缺少或无效的发布令牌".into()))?;
+        let Ok(peer) = PeerAddr::from_request_parts(parts, state).await;
+        let client_ip = client_ip_from_req(&parts.headers, peer, state);
+
+        {
+            let mut attempts = state.publish_auth_attempts.lock().await;
+            check_publish_auth_limit(&mut attempts, &client_ip)?;
+        }
+
+        let Some(raw_token) = extract_bearer_token(&parts.headers) else {
+            let mut attempts = state.publish_auth_attempts.lock().await;
+            record_publish_auth_failure(&mut attempts, &client_ip);
+            return Err(AppError::Unauthorized("缺少或无效的发布令牌".into()));
+        };
         let token_hash = hash_publish_token(raw_token);
 
-        let row: (i64, Option<i64>, String) = sqlx::query_as(
+        let row_opt: Option<(i64, Option<i64>, String)> = sqlx::query_as(
             "SELECT id, app_id, name FROM publish_tokens
              WHERE token_hash = $1
                AND is_revoked = FALSE
@@ -147,13 +181,26 @@ impl FromRequestParts<AppState> for PublishTokenAuth {
         )
         .bind(&token_hash)
         .fetch_optional(&state.pool)
-        .await?
-        .ok_or_else(|| AppError::Unauthorized("发布令牌无效、已过期或已吊销".into()))?;
+        .await?;
 
-        if let Err(err) = sqlx::query("UPDATE publish_tokens SET last_used_at = NOW() WHERE id = $1")
-            .bind(row.0)
-            .execute(&state.pool)
-            .await
+        let Some(row) = row_opt else {
+            let mut attempts = state.publish_auth_attempts.lock().await;
+            record_publish_auth_failure(&mut attempts, &client_ip);
+            return Err(AppError::Unauthorized(
+                "发布令牌无效、已过期或已吊销".into(),
+            ));
+        };
+
+        {
+            let mut attempts = state.publish_auth_attempts.lock().await;
+            clear_publish_auth_failures(&mut attempts, &client_ip);
+        }
+
+        if let Err(err) =
+            sqlx::query("UPDATE publish_tokens SET last_used_at = NOW() WHERE id = $1")
+                .bind(row.0)
+                .execute(&state.pool)
+                .await
         {
             tracing::warn!(token_id = row.0, error = %err, "failed to update publish token last_used_at");
         }
@@ -275,9 +322,12 @@ pub fn build_path_auth_config() -> PathAuthConfig {
 #[cfg(test)]
 mod tests {
     use super::{
-        build_path_auth_config, extract_bearer_token, generate_publish_token, hash_publish_token,
-        validate_new_password,
+        PUBLISH_AUTH_MAX_FAILED, build_path_auth_config, check_publish_auth_limit,
+        clear_publish_auth_failures, extract_bearer_token, generate_publish_token,
+        hash_publish_token, record_publish_auth_failure, validate_new_password,
     };
+    use crate::error::AppError;
+    use crate::state::BoundedRateLimiter;
     use axum::http::{HeaderMap, HeaderValue, header};
 
     #[test]
@@ -296,7 +346,10 @@ mod tests {
         assert_eq!(t1.len(), 72);
         assert_eq!(p1, t1[..12]);
         assert_eq!(h1.len(), 64);
-        assert!(h1.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()));
+        assert!(
+            h1.bytes()
+                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        );
         assert_eq!(h1, hash_publish_token(&t1));
         assert_ne!(t1, t2);
         assert_ne!(h1, h2);
@@ -332,5 +385,21 @@ mod tests {
         assert!(!cfg.check("/api/publish/software/jiapu/releases"));
         assert!(!cfg.check("/api/publish/anything"));
         assert!(cfg.check("/api/admin/publish-tokens"));
+    }
+
+    #[test]
+    fn publish_auth_rate_limit_blocks_after_threshold_and_clears_on_success() {
+        let mut limiter = BoundedRateLimiter::default();
+        let ip = "203.0.113.10";
+        for _ in 0..PUBLISH_AUTH_MAX_FAILED {
+            assert!(check_publish_auth_limit(&mut limiter, ip).is_ok());
+            record_publish_auth_failure(&mut limiter, ip);
+        }
+        assert!(matches!(
+            check_publish_auth_limit(&mut limiter, ip),
+            Err(AppError::TooManyRequests(_))
+        ));
+        clear_publish_auth_failures(&mut limiter, ip);
+        assert!(check_publish_auth_limit(&mut limiter, ip).is_ok());
     }
 }

@@ -1,16 +1,26 @@
 FROM node:22-alpine AS portal-builder
+ARG NPM_REGISTRY=
 WORKDIR /app/portal
 COPY shared /app/shared
 COPY portal/package*.json ./
-RUN npm ci --no-audit --no-fund
+RUN if [ -n "${NPM_REGISTRY}" ]; then \
+      npm config set registry "${NPM_REGISTRY}" && \
+      sed -i "s|https://registry.npmjs.org/|${NPM_REGISTRY%/}/|g" package-lock.json; \
+    fi \
+    && npm ci --no-audit --no-fund
 COPY portal/ .
 RUN npm run build
 
 FROM node:22-alpine AS admin-builder
+ARG NPM_REGISTRY=
 WORKDIR /app/admin
 COPY shared /app/shared
 COPY admin/package*.json ./
-RUN npm ci --no-audit --no-fund
+RUN if [ -n "${NPM_REGISTRY}" ]; then \
+      npm config set registry "${NPM_REGISTRY}" && \
+      sed -i "s|https://registry.npmjs.org/|${NPM_REGISTRY%/}/|g" package-lock.json; \
+    fi \
+    && npm ci --no-audit --no-fund
 COPY admin/ .
 RUN npm run build
 
