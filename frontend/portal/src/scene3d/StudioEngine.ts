@@ -38,8 +38,8 @@ const ZONE_NAME_PREFIXES: Array<[string, StudioZone]> = [
 
 const LIFT_AMOUNTS: Partial<Record<StudioZone, number>> = {
   monitor: 0.025,
-  laptop: 0.025,
-  bookshelf: 0.016,
+  laptop: 0.026,
+  bookshelf: 0.024,
   phone: 0.026,
   frame: 0.016,
   card: 0.028,
@@ -433,10 +433,10 @@ export class StudioEngine {
         }
 
         // 2. Wire interactive hit-testing zones & synchronized multi-mesh hover/pet movers
-        if (name === 'Glow_PC') {
+        if (name === 'Glow_PC' || name === 'zone_laptop_pc') {
+          // Heavy under-desk PC tower opens Software Downloads on click, stays grounded on floor
           mesh.userData.zone = 'laptop';
           this.interactiveMeshes.push(mesh);
-          this.addZoneMover('laptop', mesh);
           return;
         }
         for (const [prefix, zone] of ZONE_NAME_PREFIXES) {
