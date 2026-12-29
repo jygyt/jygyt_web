@@ -1,21 +1,21 @@
 import * as THREE from 'three';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { StudioAudio } from './audio';
 import { CameraRig } from './camera/CameraRig';
 import { EnvironmentController } from './environment';
 import { buildCat, type CatHandles } from './objects/buildCat';
 import { buildDeskArea, type DeskHandles } from './objects/buildDeskArea';
+import { buildDog, type DogHandles } from './objects/buildDog';
 import { buildFurniture, type FurnitureHandles } from './objects/buildFurniture';
 import { buildRoomShell } from './objects/buildRoomShell';
 import { StudioBuilder } from './objects/builder';
+import { createCodeMonitorTexture, createPortfolioMonitorTexture } from './textures';
 import {
-  createLaptopScreenTexture,
-  createMainMonitorTexture,
-  createSideMonitorTexture,
-} from './textures';
-import {
+  STUDIO_CALLOUT_PINS,
   STUDIO_ZONES,
   resolveTimePhase,
   type HoverInfo,
+  type ProjectedCallout,
   type QualityTier,
   type StudioCallbacks,
   type StudioLiveData,
@@ -26,14 +26,14 @@ import {
 } from './types';
 
 const LIFT_AMOUNTS: Partial<Record<StudioZone, number>> = {
-  monitor: 0.055,
-  laptop: 0.04,
-  bookshelf: 0.035,
-  phone: 0.065,
-  card: 0.065,
-  speaker: 0.06,
-  keyboard: 0.05,
-  cat: 0.035,
+  monitor: 0.05,
+  laptop: 0.045,
+  phone: 0.05,
+  card: 0.055,
+  speaker: 0.055,
+  keyboard: 0.045,
+  cat: 0.03,
+  dog: 0.035,
 };
 
 function detectQualityTier(): QualityTier {
@@ -49,12 +49,14 @@ export class StudioEngine {
   private readonly canvas: HTMLCanvasElement;
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene: THREE.Scene;
+  private readonly envRenderTarget: THREE.WebGLRenderTarget;
   private readonly builder: StudioBuilder;
   private readonly rig: CameraRig;
   private readonly env: EnvironmentController;
   private readonly desk: DeskHandles;
   private readonly furniture: FurnitureHandles;
   private readonly cat: CatHandles;
+  private readonly dog: DogHandles;
   private readonly audio: StudioAudio;
   private readonly callbacks: StudioCallbacks;
   private readonly raycaster = new THREE.Raycaster();
@@ -76,13 +78,14 @@ export class StudioEngine {
   private phaseCheckTimer = 0;
   private hoveredZone: StudioZone | null = null;
   private lastHoverPayload: HoverInfo | null = null;
+  private lastCalloutsHash = '';
 
-  // Pointer & pinch gesture state
   private activePointers = new Map<number, { x: number; y: number }>();
   private dragPointerId: number | null = null;
   private dragStartX = 0;
   private dragStartY = 0;
   private dragOriginAzimuth = 0;
+  private dragOriginElevation = 0;
   private dragMoved = false;
   private pinchStartDist = 0;
   private pinchStartZoom = 1;
@@ -105,25 +108,40 @@ export class StudioEngine {
       antialias: this.quality === 'high',
       powerPreference: 'high-performance',
     });
-    const dprCap = this.quality === 'high' ? 1.8 : 1.3;
+    const dprCap = this.quality === 'high' ? 1.85 : 1.3;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, dprCap));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.shadowMap.autoUpdate = false;
     this.renderer.shadowMap.needsUpdate = true;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.04;
+    this.renderer.toneMappingExposure = 1.02;
 
     this.scene = new THREE.Scene();
+
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    const roomEnv = new RoomEnvironment();
+    this.envRenderTarget = pmrem.fromScene(roomEnv, 0.04);
+    this.scene.environment = this.envRenderTarget.texture;
+    this.scene.environmentIntensity = 0.36;
+    roomEnv.dispose();
+    pmrem.dispose();
+
     this.builder = new StudioBuilder(this.scene);
     this.rig = new CameraRig();
     this.audio = new StudioAudio();
 
     const isLow = this.quality === 'low';
     const vista = buildRoomShell(this.builder, isLow);
-    this.desk = buildDeskArea(this.builder, initialData);
-    this.furniture = buildFurniture(this.builder, initialData.softwareCount, isLow);
-    this.cat = buildCat(this.builder);
+    this.desk = buildDeskArea(this.builder, initialData, isLow);
+    this.furniture = buildFurniture(this.builder);
+    const refreshShadows = () => {
+      if (!this.disposed) {
+        this.renderer.shadowMap.needsUpdate = true;
+      }
+    };
+    this.cat = buildCat(this.builder, refreshShadows);
+    this.dog = buildDog(this.builder, refreshShadows);
 
     this.env = new EnvironmentController(
       this.scene,
@@ -171,12 +189,18 @@ export class StudioEngine {
 
   setCatVisible(visible: boolean) {
     this.cat.setVisible(visible);
+    this.dog.setVisible(visible);
     this.renderer.shadowMap.needsUpdate = true;
   }
 
   petCat() {
     this.cat.pet();
     this.audio.playPurr();
+  }
+
+  petDog() {
+    this.dog.pet();
+    this.audio.playPuppyChime();
   }
 
   focusZone(zone: StudioZone | null) {
@@ -192,9 +216,8 @@ export class StudioEngine {
   }
 
   updateLiveData(data: StudioLiveData) {
-    createMainMonitorTexture(data, this.desk.mainScreenTex);
-    createSideMonitorTexture(data, this.desk.sideScreenTex);
-    createLaptopScreenTexture(data.softwareCount, this.furniture.laptopScreenTex);
+    createPortfolioMonitorTexture(data, this.desk.portfolioTex);
+    createCodeMonitorTexture(data, this.desk.codeTex);
   }
 
   private handleResize() {
@@ -202,7 +225,43 @@ export class StudioEngine {
     const h = Math.max(1, this.canvas.clientHeight);
     this.renderer.setSize(w, h, false);
     this.rig.resize(w, h);
+    this.emitCallouts(true);
     this.renderer.render(this.scene, this.rig.camera);
+  }
+
+  private emitCallouts(force = false) {
+    if (!this.callbacks.onCalloutsUpdate) return;
+    const w = this.canvas.clientWidth;
+    const h = this.canvas.clientHeight;
+    if (w <= 0 || h <= 0) return;
+
+    const compactScale = w < 640 ? 0.62 : 1;
+    const projected: ProjectedCallout[] = [];
+    let hash = '';
+
+    for (const pin of STUDIO_CALLOUT_PINS) {
+      this.tempVec.set(pin.anchor3d[0], pin.anchor3d[1], pin.anchor3d[2]);
+      this.tempVec.project(this.rig.camera);
+      const ax = (this.tempVec.x * 0.5 + 0.5) * w;
+      const ay = (-this.tempVec.y * 0.5 + 0.5) * h;
+      const px = THREE.MathUtils.clamp(ax + pin.offsetPx[0] * compactScale, 76, w - 76);
+      const py = THREE.MathUtils.clamp(ay + pin.offsetPx[1] * compactScale, 82, h - 110);
+      projected.push({
+        id: pin.id,
+        label: pin.label,
+        icon: pin.icon,
+        anchorX: ax,
+        anchorY: ay,
+        pillX: px,
+        pillY: py,
+      });
+      hash += `${ax.toFixed(1)},${ay.toFixed(1)}|`;
+    }
+
+    if (force || hash !== this.lastCalloutsHash) {
+      this.lastCalloutsHash = hash;
+      this.callbacks.onCalloutsUpdate(projected);
+    }
   }
 
   private pickZone(clientX: number, clientY: number): StudioZone | null {
@@ -257,15 +316,26 @@ export class StudioEngine {
     }
   }
 
+  private getPointerNdc(e: PointerEvent): [number, number] | null {
+    const rect = this.canvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    return [
+      ((e.clientX - rect.left) / rect.width) * 2 - 1,
+      ((e.clientY - rect.top) / rect.height) * 2 - 1,
+    ];
+  }
+
   private onPointerDown = (e: PointerEvent) => {
     this.canvas.setPointerCapture(e.pointerId);
     this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
     if (this.activePointers.size === 1) {
+      this.rig.beginDrag();
       this.dragPointerId = e.pointerId;
       this.dragStartX = e.clientX;
       this.dragStartY = e.clientY;
       this.dragOriginAzimuth = this.rig.getTargetAzimuth();
+      this.dragOriginElevation = this.rig.getTargetElevation();
       this.dragMoved = false;
       this.canvas.style.cursor = 'grabbing';
     } else if (this.activePointers.size === 2) {
@@ -277,13 +347,6 @@ export class StudioEngine {
   };
 
   private onPointerMove = (e: PointerEvent) => {
-    const rect = this.canvas.getBoundingClientRect();
-    if (rect.width > 0 && rect.height > 0) {
-      const nx = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-      const ny = ((e.clientY - rect.top) / rect.height) * 2 - 1;
-      this.rig.setPointerNdc(nx, ny);
-    }
-
     if (this.activePointers.has(e.pointerId)) {
       this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
@@ -301,13 +364,21 @@ export class StudioEngine {
         if (Math.hypot(dx, dy) > 5) {
           this.dragMoved = true;
         }
-        this.rig.setOrbitAbsolute(this.dragOriginAzimuth - dx * 0.0055);
+        // Pure direct orbit without parallax interference -> zero rebound when released!
+        this.rig.setOrbitAbsolute(
+          this.dragOriginAzimuth - dx * 0.0052,
+          this.dragOriginElevation + dy * 0.0026,
+        );
       }
       return;
     }
 
-    // Hover raycast on desktop mouse move
+    // Idle hover: gentle relative parallax + raycast hover tooltip
     if (e.pointerType !== 'touch') {
+      const ndc = this.getPointerNdc(e);
+      if (ndc) {
+        this.rig.setPointerNdc(ndc[0], ndc[1]);
+      }
       const hit = this.pickZone(e.clientX, e.clientY);
       this.hoveredZone = hit;
       this.canvas.style.cursor = hit ? 'pointer' : 'grab';
@@ -316,7 +387,7 @@ export class StudioEngine {
   };
 
   private onPointerUp = (e: PointerEvent) => {
-    const wasSingleDrag = this.dragPointerId === e.pointerId && !this.dragMoved;
+    const wasSingleClick = this.dragPointerId === e.pointerId && !this.dragMoved;
     this.activePointers.delete(e.pointerId);
     if (this.dragPointerId === e.pointerId) {
       this.dragPointerId = null;
@@ -328,13 +399,18 @@ export class StudioEngine {
       this.canvas.releasePointerCapture(e.pointerId);
     }
 
-    if (wasSingleDrag) {
+    if (this.activePointers.size === 0) {
+      const ndc = this.getPointerNdc(e);
+      this.rig.endDrag(ndc?.[0], ndc?.[1]);
+    }
+
+    if (wasSingleClick) {
       const hit = this.pickZone(e.clientX, e.clientY);
       if (hit) {
         this.audio.playClick();
         this.callbacks.onSelectZone(hit);
       } else if (this.rig.getFocusedZone()) {
-        this.rig.resetView();
+        this.rig.focusZone(null);
       }
     }
 
@@ -343,8 +419,21 @@ export class StudioEngine {
 
   private onPointerLeave = () => {
     this.hoveredZone = null;
-    this.rig.setPointerNdc(0, 0);
     this.emitHoverTooltip(null);
+    // Freeze camera right where it is when mouse leaves so returning focus never swings the view
+    if (this.activePointers.size === 0) {
+      this.rig.freezeAtCurrent();
+    }
+  };
+
+  private onWindowBlur = () => {
+    this.activePointers.clear();
+    this.dragPointerId = null;
+    this.pinchStartDist = 0;
+    this.hoveredZone = null;
+    this.emitHoverTooltip(null);
+    this.rig.freezeAtCurrent();
+    this.canvas.style.cursor = 'grab';
   };
 
   private onWheel = (e: WheelEvent) => {
@@ -355,7 +444,10 @@ export class StudioEngine {
 
   private onVisibilityChange = () => {
     this.paused = document.visibilityState === 'hidden';
-    if (!this.paused && !this.disposed && this.rafId === null) {
+    if (this.paused) {
+      this.onWindowBlur();
+    } else if (!this.disposed && this.rafId === null) {
+      this.rig.freezeAtCurrent();
       this.lastTime = performance.now();
       this.rafId = window.requestAnimationFrame(this.tick);
     }
@@ -369,6 +461,7 @@ export class StudioEngine {
     this.canvas.addEventListener('pointercancel', this.onPointerUp);
     this.canvas.addEventListener('pointerleave', this.onPointerLeave);
     this.canvas.addEventListener('wheel', this.onWheel, { passive: false });
+    window.addEventListener('blur', this.onWindowBlur);
     document.addEventListener('visibilitychange', this.onVisibilityChange);
   }
 
@@ -388,7 +481,6 @@ export class StudioEngine {
     this.lastTime = now;
     this.elapsed += dt;
 
-    // Auto-check local clock every 30s when in 'auto' day/night mode
     if (this.timeMode === 'auto') {
       this.phaseCheckTimer += dt;
       if (this.phaseCheckTimer >= 30) {
@@ -403,7 +495,6 @@ export class StudioEngine {
       }
     }
 
-    // Subtle vertical hover lift for free-standing interactive objects
     const liftLerp = this.reducedMotion ? 1 : 1 - Math.exp(-dt * 12);
     this.builder.zoneGroups.forEach((group, zone) => {
       const lift = LIFT_AMOUNTS[zone];
@@ -419,9 +510,10 @@ export class StudioEngine {
     }
 
     this.cat.update(this.elapsed, dt, this.reducedMotion);
+    this.dog.update(this.elapsed, dt, this.reducedMotion);
     this.rig.update(dt, this.reducedMotion);
+    this.emitCallouts();
 
-    // Keep floating tooltip locked to 3D object during camera motion
     if (this.hoveredZone) {
       this.emitHoverTooltip(this.hoveredZone);
     }
@@ -442,10 +534,14 @@ export class StudioEngine {
     this.canvas.removeEventListener('pointercancel', this.onPointerUp);
     this.canvas.removeEventListener('pointerleave', this.onPointerLeave);
     this.canvas.removeEventListener('wheel', this.onWheel);
+    window.removeEventListener('blur', this.onWindowBlur);
     document.removeEventListener('visibilitychange', this.onVisibilityChange);
 
+    this.cat.dispose();
+    this.dog.dispose();
     this.audio.dispose();
     this.env.dispose();
+    this.envRenderTarget.dispose();
     this.builder.dispose();
     this.renderer.dispose();
   }

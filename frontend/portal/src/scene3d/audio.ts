@@ -229,6 +229,30 @@ export class StudioAudio {
     osc.stop(now + 0.9);
   }
 
+  playPuppyChime() {
+    if (!this.enabled || !this.ctx || !this.master) return;
+    const now = this.ctx.currentTime;
+    // Playful happy two-note puppy yip/chime
+    [
+      [523.25, 0],
+      [659.25, 0.085],
+    ].forEach(([freq, offset]) => {
+      const osc = this.ctx!.createOscillator();
+      const gain = this.ctx!.createGain();
+      osc.type = 'sine';
+      const t = now + offset;
+      osc.frequency.setValueAtTime(freq, t);
+      osc.frequency.exponentialRampToValueAtTime(freq * 1.16, t + 0.075);
+      gain.gain.setValueAtTime(0.0001, t);
+      gain.gain.exponentialRampToValueAtTime(0.055, t + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.16);
+      osc.connect(gain);
+      gain.connect(this.master!);
+      osc.start(t);
+      osc.stop(t + 0.18);
+    });
+  }
+
   dispose() {
     if (this.chordTimer !== null) {
       window.clearInterval(this.chordTimer);

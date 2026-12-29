@@ -20,13 +20,11 @@ import {
   type TimePhase,
   type WeatherKind,
 } from './types';
+import { StudioCallouts, type StudioCalloutsHandle } from './ui/StudioCallouts';
 import { StudioDock } from './ui/StudioDock';
 import { StudioHeader } from './ui/StudioHeader';
 import { StudioPanel } from './ui/StudioPanel';
 import { StudioTooltip } from './ui/StudioTooltip';
-
-const TIME_ORDER: TimeMode[] = ['auto', 'day', 'sunset', 'night'];
-const WEATHER_ORDER: WeatherKind[] = ['clear', 'rain', 'snow'];
 
 const CAT_MESSAGES = [
   (name: string) => `「${name}」发出了满足的呼噜声 ～`,
@@ -35,13 +33,22 @@ const CAT_MESSAGES = [
   (name: string) => `「${name}」眨了眨眼，继续守护你的灵感桌`,
 ];
 
+const DOG_MESSAGES = [
+  '小比熊「糯米」开心地摇起了毛茸茸的小尾巴！',
+  '小比熊「糯米」歪着棉花糖小圆头对你笑眯眯的 ～',
+  '小比熊「糯米」蹦跶了一下，轻轻蹭了蹭你的裤脚',
+  '小比熊「糯米」颈间的小黄铜铃铛叮当作响！',
+];
+
 export default function StudioPage() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const calloutsRef = useRef<StudioCalloutsHandle>(null);
   const engineRef = useRef<StudioEngine | null>(null);
   const reportedBrokenRef = useRef<Set<number>>(new Set());
   const userTouchedTimeRef = useRef(false);
   const userTouchedWeatherRef = useRef(false);
   const catMsgIdxRef = useRef(0);
+  const dogMsgIdxRef = useRef(0);
 
   const { loading, error, settings, groups, sites, load } = usePortalStore();
   const networkMode = useLocalPrefStore((s) => s.networkMode);
@@ -72,14 +79,11 @@ export default function StudioPage() {
   const audioAllowed = studioCfg?.enableAudio ?? true;
   const catEnabled = studioCfg?.enableCat ?? true;
   const catName = studioCfg?.catName?.trim() || '橘子';
-  const tagline = studioCfg?.tagline?.trim() || 'PERSONAL STUDIO';
 
-  // Ensure portal bootstrap data is loaded
   useEffect(() => {
     void load();
   }, [load]);
 
-  // Fetch software catalog from shared Rust public API
   useEffect(() => {
     const controller = new AbortController();
     setSoftwareLoading(true);
@@ -104,25 +108,22 @@ export default function StudioPage() {
     return () => controller.abort();
   }, [softwareRetry]);
 
-  // Apply SEO page title & head metadata
   useEffect(() => {
     const base = profile?.title;
     applySiteProfileHead(profile, base ? `3D 工作室 · ${base}` : '3D 工作室');
   }, [profile]);
 
-  // Record one daily visit per browser tab session
   useEffect(() => {
     try {
       if (sessionStorage.getItem('nav-portal-viewed-v1')) return;
       sessionStorage.setItem('nav-portal-viewed-v1', '1');
     } catch {
-      // Ignore privacy mode storage errors
+      // Ignore restricted storage contexts
     }
     const timer = window.setTimeout(() => void activity('view').catch(() => {}), 0);
     return () => window.clearTimeout(timer);
   }, []);
 
-  // Apply backend defaults once bootstrap arrives (unless user already changed them)
   useEffect(() => {
     if (!studioCfg) return;
     if (!userTouchedTimeRef.current && studioCfg.timeMode) {
@@ -137,12 +138,12 @@ export default function StudioPage() {
   const liveData = useMemo<StudioLiveData>(() => {
     const featured = sites.filter((s) => s.isFeatured);
     return {
-      siteTitle: profile?.title || '我的数字工作室',
+      siteTitle: profile?.title || 'YUNZAI',
       sitesCount: sites.length,
       softwareCount: softwareList.length,
       totalDownloads: softwareList.reduce((sum, app) => sum + (app.totalDownloads || 0), 0),
-      featuredTitles: (featured.length > 0 ? featured : sites).slice(0, 3).map((s) => s.title),
-      softwareNames: softwareList.slice(0, 3).map((a) => a.name),
+      featuredTitles: (featured.length > 0 ? featured : sites).slice(0, 4).map((s) => s.title),
+      softwareNames: softwareList.slice(0, 4).map((a) => a.name),
     };
   }, [profile?.title, sites, softwareList]);
 
@@ -152,7 +153,7 @@ export default function StudioPage() {
     const actual = engineRef.current.setAudioEnabled(next);
     setAudioPlaying(actual);
     if (actual) {
-      toast.success('复古音响已开启 · 轻柔 Lo-Fi 与环境音');
+      toast.success('环境音效已开启 · 轻柔 Lo-Fi 与自然白噪音');
     } else {
       toast.info('环境音效已关闭');
     }
@@ -165,6 +166,14 @@ export default function StudioPage() {
       const msgFn = CAT_MESSAGES[catMsgIdxRef.current % CAT_MESSAGES.length];
       catMsgIdxRef.current += 1;
       toast(msgFn(catName));
+      return;
+    }
+
+    if (zone === 'dog') {
+      engineRef.current?.petDog();
+      const msg = DOG_MESSAGES[dogMsgIdxRef.current % DOG_MESSAGES.length];
+      dogMsgIdxRef.current += 1;
+      toast(msg);
       return;
     }
 
@@ -191,7 +200,6 @@ export default function StudioPage() {
     engineRef.current?.focusZone(zone);
   };
 
-  // Mount Three.js StudioEngine once
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -199,7 +207,7 @@ export default function StudioPage() {
       const engine = new StudioEngine(
         canvas,
         {
-          siteTitle: '我的数字工作室',
+          siteTitle: 'YUNZAI',
           sitesCount: 0,
           softwareCount: 0,
           totalDownloads: 0,
@@ -209,6 +217,7 @@ export default function StudioPage() {
         {
           onSelectZone: (zone) => handleZoneSelectRef.current(zone),
           onHoverChange: (info) => setHoverInfo(info),
+          onCalloutsUpdate: (next) => calloutsRef.current?.updatePositions(next),
           onPhaseChange: (nextPhase) => setPhase(nextPhase),
         },
       );
@@ -223,7 +232,6 @@ export default function StudioPage() {
     }
   }, []);
 
-  // Push reactive state updates into Three.js engine
   useEffect(() => {
     const engine = engineRef.current;
     if (!engine) return;
@@ -250,7 +258,6 @@ export default function StudioPage() {
     engineRef.current?.updateLiveData(liveData);
   }, [liveData]);
 
-  // Global `/` shortcut opens the mechanical keyboard aggregated search panel
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey) return;
@@ -286,22 +293,27 @@ export default function StudioPage() {
     engineRef.current?.resetView();
   }, []);
 
+  const handleHomeClick = useCallback(() => {
+    if (isFocused || activePanel || windowControlsOpen) {
+      handleResetView();
+    } else {
+      handleZoneSelectRef.current('monitor');
+    }
+  }, [isFocused, activePanel, windowControlsOpen, handleResetView]);
+
   const handleSwitchTo2D = useCallback(() => {
     setPreferredMode('2d');
     navigatePortal('/');
   }, [setPreferredMode]);
 
-  const handleCycleTimeMode = useCallback(() => {
+  const handleSelectTimeMode = useCallback((mode: TimeMode) => {
     userTouchedTimeRef.current = true;
-    setTimeMode((cur) => {
-      const next = TIME_ORDER[(TIME_ORDER.indexOf(cur) + 1) % TIME_ORDER.length];
-      return next;
-    });
+    setTimeMode(mode);
   }, []);
 
-  const handleCycleWeather = useCallback(() => {
+  const handleSelectWeather = useCallback((w: WeatherKind) => {
     userTouchedWeatherRef.current = true;
-    setWeather((cur) => WEATHER_ORDER[(WEATHER_ORDER.indexOf(cur) + 1) % WEATHER_ORDER.length]);
+    setWeather(w);
   }, []);
 
   const handleOpenSite = useCallback(
@@ -345,38 +357,52 @@ export default function StudioPage() {
       className="fixed inset-0 overflow-hidden transition-[background] duration-700 select-none"
       style={{ background: PHASE_BACKGROUNDS[phase] }}
     >
-      {/* Subtle grounded shadow ellipse under the miniature room */}
+      {/* Soft warm tabletop contact shadow beneath the diorama box */}
       <div
-        className={`pointer-events-none absolute left-1/2 top-[56%] h-[12%] w-[min(68vw,72vh)] -translate-x-1/2 rounded-[100%] blur-3xl transition-colors duration-700 sm:top-[64%] sm:h-[16%] ${
-          isNight ? 'bg-black/55' : 'bg-[#915c38]/28'
+        className={`pointer-events-none absolute left-1/2 top-[60%] h-[15%] w-[min(74vw,82vh)] -translate-x-1/2 rounded-[100%] blur-3xl transition-colors duration-700 sm:top-[66%] sm:h-[18%] ${
+          isNight ? 'bg-black/55' : 'bg-[#8d5235]/24'
         }`}
       />
 
       <canvas
         ref={canvasRef}
         className="absolute inset-0 h-full w-full touch-none"
-        aria-label="拖动旋转 3D 工作室，滚轮缩放，点击房间内的双屏电脑、书架、键盘、手机、名片、画框、笔记本、窗户、音响和小猫进行交互"
+        aria-label="拖动旋转 3D 工作室，滚轮缩放，点击悬浮标签或房间物品探索"
+      />
+
+      {/* Signature floating white callout pills with 0ms frame-locked DOM tracking */}
+      <StudioCallouts
+        ref={calloutsRef}
+        phase={phase}
+        softwareCount={softwareList.length}
+        visible={!webglFailed && !activePanel && !windowControlsOpen}
+        onSelect={(zone) => handleZoneSelectRef.current(zone)}
       />
 
       <StudioHeader
-        title={profile?.title || '我的数字工作室'}
-        tagline={tagline}
+        title={profile?.title || 'YUNZAI'}
         timeMode={timeMode}
         phase={phase}
         weather={weather}
         audioAllowed={audioAllowed}
         audioPlaying={audioPlaying}
         isFocused={isFocused}
-        onCycleTimeMode={handleCycleTimeMode}
-        onCycleWeather={handleCycleWeather}
+        onSelectTimeMode={handleSelectTimeMode}
+        onSelectWeather={handleSelectWeather}
         onToggleAudio={handleToggleAudio}
+        onOpenPanel={(zone) => handleZoneSelectRef.current(zone)}
         onResetView={handleResetView}
         onSwitchTo2D={handleSwitchTo2D}
       />
 
-      {!webglFailed && !activePanel && !windowControlsOpen && (
-        <StudioTooltip hover={hoverInfo} phase={phase} />
-      )}
+      {/* Contextual hover tooltip for secondary props (avoid duplicating the 3 always-visible callouts) */}
+      {!webglFailed &&
+        !activePanel &&
+        !windowControlsOpen &&
+        hoverInfo &&
+        hoverInfo.zone !== 'monitor' &&
+        hoverInfo.zone !== 'laptop' &&
+        hoverInfo.zone !== 'bookshelf' && <StudioTooltip hover={hoverInfo} phase={phase} />}
 
       {webglFailed && (
         <div className="fixed inset-0 z-20 flex items-center justify-center p-6">
@@ -388,7 +414,7 @@ export default function StudioPage() {
             <button
               type="button"
               onClick={handleSwitchTo2D}
-              className="mt-5 cursor-pointer rounded-full bg-[#5a7056] px-5 py-2.5 text-xs font-semibold text-white hover:opacity-90"
+              className="mt-5 cursor-pointer rounded-full bg-[#67724d] px-5 py-2.5 text-xs font-semibold text-white hover:opacity-90"
             >
               切换回 2D 导航版
             </button>
@@ -398,21 +424,21 @@ export default function StudioPage() {
 
       {/* Window Atmosphere Floating Popover */}
       {windowControlsOpen && !webglFailed && (
-        <div className="fixed inset-x-0 bottom-28 z-30 flex justify-center px-4">
+        <div className="fixed inset-x-0 bottom-24 z-30 flex justify-center px-4">
           <div
             role="dialog"
-            aria-label="窗外昼夜与天气控制"
-            className={`w-full max-w-md rounded-3xl border p-4 shadow-2xl backdrop-blur-md ${
+            aria-label="百叶窗昼夜与天气控制"
+            className={`w-full max-w-md rounded-3xl border p-4 shadow-2xl backdrop-blur-xl ${
               isNight
-                ? 'border-white/15 bg-slate-900/88 text-slate-100'
-                : 'border-white/75 bg-[#fffaf0]/94 text-[#4f3427]'
+                ? 'border-white/15 bg-slate-900/90 text-slate-100'
+                : 'border-white/80 bg-[#fffaf3]/95 text-[#463a2f]'
             }`}
           >
             <div className="mb-3 flex items-center justify-between">
               <div>
-                <h3 className="text-sm font-bold">窗外风景 · 昼夜与天气</h3>
-                <p className={`text-[11px] ${isNight ? 'text-slate-400' : 'text-[#84624f]'}`}>
-                  自动模式将随真实本地时间切换光线与城市夜景
+                <h3 className="text-sm font-bold">百叶窗 · 昼夜与天气</h3>
+                <p className={`text-[11px] ${isNight ? 'text-slate-400' : 'text-[#846f5c]'}`}>
+                  斜射阳光将透过百叶窗在室内投下真实条纹光影
                 </p>
               </div>
               <button
@@ -440,16 +466,13 @@ export default function StudioPage() {
                     <button
                       key={id}
                       type="button"
-                      onClick={() => {
-                        userTouchedTimeRef.current = true;
-                        setTimeMode(id);
-                      }}
+                      onClick={() => handleSelectTimeMode(id)}
                       className={`flex cursor-pointer items-center justify-center gap-1 rounded-xl py-2 text-xs font-medium transition-colors ${
                         active
-                          ? 'bg-[#5a7056] text-white'
+                          ? 'bg-[#67724d] text-white'
                           : isNight
                             ? 'bg-white/10 text-slate-200 hover:bg-white/18'
-                            : 'bg-[#f1e5d2] text-[#604233] hover:bg-[#e7d6bd]'
+                            : 'bg-[#f1e5d6] text-[#554739] hover:bg-[#e6d7c4]'
                       }`}
                     >
                       <Icon className="size-3.5" />
@@ -472,16 +495,13 @@ export default function StudioPage() {
                     <button
                       key={id}
                       type="button"
-                      onClick={() => {
-                        userTouchedWeatherRef.current = true;
-                        setWeather(id);
-                      }}
+                      onClick={() => handleSelectWeather(id)}
                       className={`flex cursor-pointer items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-medium transition-colors ${
                         active
-                          ? 'bg-[#5a7056] text-white'
+                          ? 'bg-[#67724d] text-white'
                           : isNight
                             ? 'bg-white/10 text-slate-200 hover:bg-white/18'
-                            : 'bg-[#f1e5d2] text-[#604233] hover:bg-[#e7d6bd]'
+                            : 'bg-[#f1e5d6] text-[#554739] hover:bg-[#e6d7c4]'
                       }`}
                     >
                       <Icon className="size-3.5" />
@@ -499,8 +519,9 @@ export default function StudioPage() {
         <StudioDock
           phase={phase}
           activePanel={activePanel}
-          softwareCount={softwareList.length}
-          showHint={!activePanel && !windowControlsOpen}
+          isFocused={isFocused}
+          githubUrl={profile?.github || undefined}
+          onHomeClick={handleHomeClick}
           onSelectPanel={(zone) => handleZoneSelectRef.current(zone)}
         />
       )}

@@ -432,7 +432,7 @@ export function StudioPanel({
                   aria-label="按系统筛选"
                   value={swPlatform}
                   onChange={(e) => setSwPlatform(e.target.value)}
-                  className={`h-9 rounded-xl border px-3 py-0 text-xs leading-none focus:outline-none focus:ring-2 focus:ring-[#5a7056] ${
+                  className={`h-9 rounded-xl border px-3 py-1.5 text-xs leading-normal focus:outline-none focus:ring-2 focus:ring-[#5a7056] ${
                     isNight
                       ? 'border-white/15 bg-[#1d263b] text-slate-100'
                       : 'border-[#e4d2b8] bg-white text-[#4f3427]'

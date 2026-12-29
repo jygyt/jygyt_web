@@ -8,87 +8,123 @@ interface PhasePreset {
   sunColor: THREE.Color;
   sunIntensity: number;
   sunPos: THREE.Vector3;
+  windowBounceColor: THREE.Color;
+  windowBounceIntensity: number;
+  fillColor: THREE.Color;
+  fillIntensity: number;
   hemiSky: THREE.Color;
   hemiGround: THREE.Color;
   hemiIntensity: number;
   lampIntensity: number;
-  bulbEmissive: number;
+  lampDomeEmissive: number;
+  lampHaloOpacity: number;
+  pcIntensity: number;
+  pcHaloOpacity: number;
+  codeCubeIntensity: number;
+  codeHaloOpacity: number;
   screenEmissive: number;
   monitorGlow: number;
   skyColor: THREE.Color;
   skyEmissive: THREE.Color;
-  hillTintA: THREE.Color;
-  hillTintB: THREE.Color;
+  skyEmissiveIntensity: number;
   cityGlow: number;
-  sunY: number;
+  envIntensity: number;
 }
 
 const PRESETS: Record<TimePhase, PhasePreset> = {
   day: {
-    sunColor: new THREE.Color(0xffe5be),
-    sunIntensity: 2.35,
-    sunPos: new THREE.Vector3(4.2, 9.2, 5.2),
-    hemiSky: new THREE.Color(0xfff9f1),
-    hemiGround: new THREE.Color(0xffd7be),
-    hemiIntensity: 1.72,
-    lampIntensity: 2.4,
-    bulbEmissive: 0.72,
-    screenEmissive: 0.34,
+    sunColor: new THREE.Color(0xffe0a8),
+    sunIntensity: 4.5,
+    // Warm golden angle right outside left Venetian blinds -> casts clear bars on back wall & left floor!
+    sunPos: new THREE.Vector3(-10.8, 5.1, 2.55),
+    windowBounceColor: new THREE.Color(0xffe6b8),
+    windowBounceIntensity: 2.2,
+    fillColor: new THREE.Color(0xffe6d2),
+    fillIntensity: 0.44,
+    hemiSky: new THREE.Color(0xfff5e8),
+    hemiGround: new THREE.Color(0xe3b495),
+    hemiIntensity: 0.96,
+    lampIntensity: 3.1,
+    lampDomeEmissive: 0.85,
+    lampHaloOpacity: 0.42,
+    pcIntensity: 1.85,
+    pcHaloOpacity: 0.34,
+    codeCubeIntensity: 1.65,
+    codeHaloOpacity: 0.42,
+    screenEmissive: 0.36,
     monitorGlow: 0.25,
-    skyColor: new THREE.Color(0x90d5e8),
-    skyEmissive: new THREE.Color(0x41687a),
-    hillTintA: new THREE.Color(0x6f9a83),
-    hillTintB: new THREE.Color(0x8bc08e),
+    skyColor: new THREE.Color(0xfff8e6),
+    skyEmissive: new THREE.Color(0xffe7b2),
+    skyEmissiveIntensity: 1.25,
     cityGlow: 0.0,
-    sunY: 3.86,
+    envIntensity: 0.36,
   },
   sunset: {
-    sunColor: new THREE.Color(0xff9d66),
-    sunIntensity: 2.05,
-    sunPos: new THREE.Vector3(-2.6, 6.2, 6.5),
-    hemiSky: new THREE.Color(0xffd0b0),
-    hemiGround: new THREE.Color(0x996566),
-    hemiIntensity: 1.28,
-    lampIntensity: 5.8,
-    bulbEmissive: 1.35,
+    sunColor: new THREE.Color(0xff9b54),
+    sunIntensity: 4.2,
+    sunPos: new THREE.Vector3(-11.4, 3.85, 2.8),
+    windowBounceColor: new THREE.Color(0xffb478),
+    windowBounceIntensity: 2.4,
+    fillColor: new THREE.Color(0xffc9aa),
+    fillIntensity: 0.36,
+    hemiSky: new THREE.Color(0xffceb0),
+    hemiGround: new THREE.Color(0x9b645c),
+    hemiIntensity: 0.8,
+    lampIntensity: 5.2,
+    lampDomeEmissive: 1.28,
+    lampHaloOpacity: 0.56,
+    pcIntensity: 2.2,
+    pcHaloOpacity: 0.46,
+    codeCubeIntensity: 2.35,
+    codeHaloOpacity: 0.54,
     screenEmissive: 0.56,
-    monitorGlow: 0.65,
-    skyColor: new THREE.Color(0xf0936d),
-    skyEmissive: new THREE.Color(0x87433f),
-    hillTintA: new THREE.Color(0x6a6e66),
-    hillTintB: new THREE.Color(0x877b68),
-    cityGlow: 0.58,
-    sunY: 2.92,
+    monitorGlow: 0.62,
+    skyColor: new THREE.Color(0xf8a774),
+    skyEmissive: new THREE.Color(0xe07446),
+    skyEmissiveIntensity: 1.15,
+    cityGlow: 0.72,
+    envIntensity: 0.28,
   },
   night: {
-    sunColor: new THREE.Color(0x88b0f0),
-    sunIntensity: 0.82,
-    sunPos: new THREE.Vector3(-4.2, 8.6, 4.4),
-    hemiSky: new THREE.Color(0x485f8c),
-    hemiGround: new THREE.Color(0x2d2a3d),
-    hemiIntensity: 0.78,
-    lampIntensity: 8.6,
-    bulbEmissive: 1.85,
+    sunColor: new THREE.Color(0x7ca2e8),
+    sunIntensity: 0.88,
+    sunPos: new THREE.Vector3(-9.5, 7.6, 2.8),
+    windowBounceColor: new THREE.Color(0x5575b5),
+    windowBounceIntensity: 0.85,
+    fillColor: new THREE.Color(0x455a85),
+    fillIntensity: 0.26,
+    hemiSky: new THREE.Color(0x40547c),
+    hemiGround: new THREE.Color(0x272336),
+    hemiIntensity: 0.6,
+    lampIntensity: 8.2,
+    lampDomeEmissive: 1.78,
+    lampHaloOpacity: 0.72,
+    pcIntensity: 2.9,
+    pcHaloOpacity: 0.58,
+    codeCubeIntensity: 3.1,
+    codeHaloOpacity: 0.68,
     screenEmissive: 0.88,
-    monitorGlow: 1.35,
-    skyColor: new THREE.Color(0x162442),
-    skyEmissive: new THREE.Color(0x0c1730),
-    hillTintA: new THREE.Color(0x2b3e49),
-    hillTintB: new THREE.Color(0x364d54),
-    cityGlow: 1.45,
-    sunY: 2.2,
+    monitorGlow: 1.3,
+    skyColor: new THREE.Color(0x182542),
+    skyEmissive: new THREE.Color(0x101c38),
+    skyEmissiveIntensity: 0.35,
+    cityGlow: 1.55,
+    envIntensity: 0.14,
   },
 };
 
 export const PHASE_BACKGROUNDS: Record<TimePhase, string> = {
-  day: 'radial-gradient(ellipse at 48% 36%, #fff9ea 0%, #f4ddbf 68%, #e8c7a3 100%)',
-  sunset: 'radial-gradient(ellipse at 48% 34%, #fce4cb 0%, #e4a988 66%, #bf7f72 100%)',
-  night: 'radial-gradient(ellipse at 48% 36%, #24304c 0%, #171f33 64%, #0f1422 100%)',
+  day: 'radial-gradient(ellipse at 50% 42%, #fbe2d1 0%, #f4ccb7 62%, #e9b9a1 100%)',
+  sunset: 'radial-gradient(ellipse at 50% 38%, #f8d1b8 0%, #dd9a7e 64%, #ba7669 100%)',
+  night: 'radial-gradient(ellipse at 50% 40%, #232d48 0%, #161d31 64%, #0f1422 100%)',
 };
 
 export class EnvironmentController {
   readonly sunLight: THREE.DirectionalLight;
+  readonly windowBounceLight: THREE.PointLight;
+  readonly fillLight: THREE.DirectionalLight;
   readonly hemiLight: THREE.HemisphereLight;
+  private readonly scene: THREE.Scene;
   private readonly vista: WindowVistaHandles;
   private readonly desk: DeskHandles;
   private readonly furniture: FurnitureHandles;
@@ -105,28 +141,37 @@ export class EnvironmentController {
     furniture: FurnitureHandles,
     isLowQuality: boolean,
   ) {
+    this.scene = scene;
     this.vista = vista;
     this.desk = desk;
     this.furniture = furniture;
 
-    this.sunLight = new THREE.DirectionalLight(0xffe5be, 2.35);
-    this.sunLight.position.set(4.2, 9.2, 5.2);
+    this.sunLight = new THREE.DirectionalLight(0xffe0a8, 4.5);
+    this.sunLight.position.set(-10.8, 5.1, 2.55);
     this.sunLight.castShadow = true;
     const shadowSize = isLowQuality ? 1024 : 2048;
     this.sunLight.shadow.mapSize.set(shadowSize, shadowSize);
     Object.assign(this.sunLight.shadow.camera, {
-      left: -7.2,
-      right: 7.2,
-      top: 7.2,
-      bottom: -7.2,
-      near: 1,
-      far: 26,
+      left: -6.2,
+      right: 6.2,
+      top: 6.2,
+      bottom: -6.2,
+      near: 2,
+      far: 24,
     });
-    this.sunLight.shadow.normalBias = 0.02;
-    this.sunLight.shadow.bias = -0.0004;
+    this.sunLight.shadow.normalBias = 0.014;
+    this.sunLight.shadow.bias = -0.0003;
+    this.sunLight.shadow.radius = 1.25;
 
-    this.hemiLight = new THREE.HemisphereLight(0xfff9f1, 0xffd7be, 1.72);
-    scene.add(this.sunLight, this.hemiLight);
+    // Warm golden sunlit bounce spilling inward from the bright left window
+    this.windowBounceLight = new THREE.PointLight(0xffe6b8, 2.2, 6.2, 1.5);
+    this.windowBounceLight.position.set(-3.35, 2.75, 0.05);
+
+    this.fillLight = new THREE.DirectionalLight(0xffe6d2, 0.44);
+    this.fillLight.position.set(7.5, 6.5, 8.5);
+
+    this.hemiLight = new THREE.HemisphereLight(0xfff5e8, 0xe3b495, 0.96);
+    scene.add(this.sunLight, this.windowBounceLight, this.fillLight, this.hemiLight);
   }
 
   setPhase(next: TimePhase, immediate = false) {
@@ -137,27 +182,40 @@ export class EnvironmentController {
     for (const star of this.vista.starMeshes) {
       star.visible = next === 'night';
     }
+    const showCity = next !== 'day';
+    for (const mat of this.vista.cityWindowMats) {
+      mat.visible = showCity;
+    }
 
     if (immediate) {
       this.sunLight.color.copy(p.sunColor);
       this.sunLight.intensity = p.sunIntensity;
       this.sunLight.position.copy(p.sunPos);
+      this.windowBounceLight.color.copy(p.windowBounceColor);
+      this.windowBounceLight.intensity = p.windowBounceIntensity;
+      this.fillLight.color.copy(p.fillColor);
+      this.fillLight.intensity = p.fillIntensity;
       this.hemiLight.color.copy(p.hemiSky);
       this.hemiLight.groundColor.copy(p.hemiGround);
       this.hemiLight.intensity = p.hemiIntensity;
       this.desk.lampLight.intensity = p.lampIntensity;
-      this.desk.lampBulbMat.emissiveIntensity = p.bulbEmissive;
-      this.desk.lampShadeMat.emissiveIntensity = next === 'night' ? 0.58 : next === 'sunset' ? 0.34 : 0.1;
-      this.desk.mainScreenMat.emissiveIntensity = p.screenEmissive;
-      this.desk.sideScreenMat.emissiveIntensity = p.screenEmissive;
-      this.desk.phoneScreenMat.emissiveIntensity = p.screenEmissive + 0.08;
-      this.furniture.laptopScreenMat.emissiveIntensity = p.screenEmissive + 0.05;
+      this.desk.lampDomeMat.emissiveIntensity = p.lampDomeEmissive;
+      this.desk.lampHalo.material.opacity = p.lampHaloOpacity;
+      this.desk.pcGlowLight.intensity = p.pcIntensity;
+      this.desk.pcHalo.material.opacity = p.pcHaloOpacity;
+      this.furniture.codeCubeLight.intensity = p.codeCubeIntensity;
+      this.furniture.codeCubeHalo.material.opacity = p.codeHaloOpacity;
+      this.desk.portfolioMat.emissiveIntensity = p.screenEmissive;
+      this.desk.codeMat.emissiveIntensity = p.screenEmissive + 0.06;
       this.desk.monitorGlowLight.intensity = p.monitorGlow;
       this.vista.skyMat.color.copy(p.skyColor);
       this.vista.skyMat.emissive.copy(p.skyEmissive);
-      this.vista.sunMesh.position.y = p.sunY;
+      this.vista.skyMat.emissiveIntensity = p.skyEmissiveIntensity;
       this.currentCityGlow = p.cityGlow;
-      this.applyHillAndCityColors(p, 1);
+      this.scene.environmentIntensity = p.envIntensity;
+      for (const mat of this.vista.cityWindowMats) {
+        mat.emissiveIntensity = p.cityGlow;
+      }
     }
   }
 
@@ -170,7 +228,6 @@ export class EnvironmentController {
 
   setAudioPlaying(playing: boolean) {
     this.audioPlaying = playing;
-    this.desk.speakerLedMat.emissiveIntensity = playing ? 1.45 : 0.15;
     if (!playing) {
       for (const ring of this.desk.speakerWaves) {
         (ring.material as THREE.MeshStandardMaterial).opacity = 0;
@@ -178,25 +235,10 @@ export class EnvironmentController {
     }
   }
 
-  private applyHillAndCityColors(p: PhasePreset, alpha: number) {
-    this.vista.hillMeshes.forEach((mesh, idx) => {
-      const mat = mesh.material as THREE.MeshStandardMaterial;
-      mat.color.lerp(idx % 2 === 0 ? p.hillTintA : p.hillTintB, alpha);
-    });
-    for (const mat of this.vista.cityWindowMats) {
-      mat.emissiveIntensity = this.currentCityGlow;
-    }
-  }
-
-  /**
-   * Returns true if the directional shadow-casting light moved noticeably and shadowMap should refresh.
-   */
   update(t: number, dt: number, reducedMotion: boolean): boolean {
     const p = PRESETS[this.phase];
     const lerpFactor = Math.min(1, dt * 3.4);
-
-    // Rain / snow overcast subtly softens sun intensity
-    const weatherDim = this.weather === 'rain' ? 0.78 : this.weather === 'snow' ? 0.88 : 1.0;
+    const weatherDim = this.weather === 'rain' ? 0.7 : this.weather === 'snow' ? 0.84 : 1.0;
 
     const prevSunX = this.sunLight.position.x;
     const prevSunY = this.sunLight.position.y;
@@ -210,6 +252,20 @@ export class EnvironmentController {
     );
     this.sunLight.position.lerp(p.sunPos, lerpFactor);
 
+    this.windowBounceLight.color.lerp(p.windowBounceColor, lerpFactor);
+    this.windowBounceLight.intensity = THREE.MathUtils.lerp(
+      this.windowBounceLight.intensity,
+      p.windowBounceIntensity * weatherDim,
+      lerpFactor,
+    );
+
+    this.fillLight.color.lerp(p.fillColor, lerpFactor);
+    this.fillLight.intensity = THREE.MathUtils.lerp(
+      this.fillLight.intensity,
+      p.fillIntensity,
+      lerpFactor,
+    );
+
     this.hemiLight.color.lerp(p.hemiSky, lerpFactor);
     this.hemiLight.groundColor.lerp(p.hemiGround, lerpFactor);
     this.hemiLight.intensity = THREE.MathUtils.lerp(
@@ -218,32 +274,61 @@ export class EnvironmentController {
       lerpFactor,
     );
 
-    const lampFlicker = reducedMotion ? 0 : Math.sin(t * 2.6) * 0.14;
-    this.desk.lampLight.intensity = THREE.MathUtils.lerp(
-      this.desk.lampLight.intensity,
-      p.lampIntensity + lampFlicker,
-      lerpFactor,
-    );
-    this.desk.lampBulbMat.emissiveIntensity = THREE.MathUtils.lerp(
-      this.desk.lampBulbMat.emissiveIntensity,
-      p.bulbEmissive,
-      lerpFactor,
-    );
-    this.desk.lampShadeMat.emissiveIntensity = THREE.MathUtils.lerp(
-      this.desk.lampShadeMat.emissiveIntensity,
-      this.phase === 'night' ? 0.58 : this.phase === 'sunset' ? 0.34 : 0.1,
+    this.scene.environmentIntensity = THREE.MathUtils.lerp(
+      this.scene.environmentIntensity,
+      p.envIntensity,
       lerpFactor,
     );
 
+    const pulse = reducedMotion ? 0 : Math.sin(t * 2.1) * 0.1;
+    this.desk.lampLight.intensity = THREE.MathUtils.lerp(
+      this.desk.lampLight.intensity,
+      p.lampIntensity + pulse,
+      lerpFactor,
+    );
+    this.desk.lampDomeMat.emissiveIntensity = THREE.MathUtils.lerp(
+      this.desk.lampDomeMat.emissiveIntensity,
+      p.lampDomeEmissive,
+      lerpFactor,
+    );
+    this.desk.lampHalo.material.opacity = THREE.MathUtils.lerp(
+      this.desk.lampHalo.material.opacity,
+      p.lampHaloOpacity + pulse * 0.15,
+      lerpFactor,
+    );
+
+    this.desk.pcGlowLight.intensity = THREE.MathUtils.lerp(
+      this.desk.pcGlowLight.intensity,
+      p.pcIntensity + pulse * 0.5,
+      lerpFactor,
+    );
+    this.desk.pcHalo.material.opacity = THREE.MathUtils.lerp(
+      this.desk.pcHalo.material.opacity,
+      p.pcHaloOpacity,
+      lerpFactor,
+    );
+    this.desk.pcInnerMat.emissiveIntensity = 1.0 + (this.phase === 'night' ? 0.55 : 0) + pulse * 0.3;
+
+    this.furniture.codeCubeLight.intensity = THREE.MathUtils.lerp(
+      this.furniture.codeCubeLight.intensity,
+      p.codeCubeIntensity + pulse * 0.6,
+      lerpFactor,
+    );
+    this.furniture.codeCubeHalo.material.opacity = THREE.MathUtils.lerp(
+      this.furniture.codeCubeHalo.material.opacity,
+      p.codeHaloOpacity,
+      lerpFactor,
+    );
+    this.furniture.codeCubeMat.emissiveIntensity =
+      (this.phase === 'night' ? 1.65 : 1.15) + pulse * 0.3;
+
     const scr = THREE.MathUtils.lerp(
-      this.desk.mainScreenMat.emissiveIntensity,
+      this.desk.portfolioMat.emissiveIntensity,
       p.screenEmissive,
       lerpFactor,
     );
-    this.desk.mainScreenMat.emissiveIntensity = scr;
-    this.desk.sideScreenMat.emissiveIntensity = scr;
-    this.desk.phoneScreenMat.emissiveIntensity = scr + 0.08;
-    this.furniture.laptopScreenMat.emissiveIntensity = scr + 0.05;
+    this.desk.portfolioMat.emissiveIntensity = scr;
+    this.desk.codeMat.emissiveIntensity = scr + 0.06;
     this.desk.monitorGlowLight.intensity = THREE.MathUtils.lerp(
       this.desk.monitorGlowLight.intensity,
       p.monitorGlow,
@@ -252,91 +337,84 @@ export class EnvironmentController {
 
     this.vista.skyMat.color.lerp(p.skyColor, lerpFactor);
     this.vista.skyMat.emissive.lerp(p.skyEmissive, lerpFactor);
-    this.vista.sunMesh.position.y = THREE.MathUtils.lerp(
-      this.vista.sunMesh.position.y,
-      p.sunY,
+    this.vista.skyMat.emissiveIntensity = THREE.MathUtils.lerp(
+      this.vista.skyMat.emissiveIntensity,
+      p.skyEmissiveIntensity,
       lerpFactor,
     );
-    this.currentCityGlow = THREE.MathUtils.lerp(this.currentCityGlow, p.cityGlow, lerpFactor);
-    this.applyHillAndCityColors(p, lerpFactor);
 
-    // Subtle keyboard accent pulse
-    this.desk.keyboardLedMat.emissiveIntensity =
-      (this.phase === 'night' ? 1.15 : 0.55) + (reducedMotion ? 0 : Math.sin(t * 1.8) * 0.15);
+    this.currentCityGlow = THREE.MathUtils.lerp(this.currentCityGlow, p.cityGlow, lerpFactor);
+    for (const mat of this.vista.cityWindowMats) {
+      mat.emissiveIntensity = this.currentCityGlow;
+    }
 
     if (!reducedMotion) {
-      // Twinkling stars at night
       if (this.phase === 'night') {
         this.vista.starMeshes.forEach((star, i) => {
           const mat = star.material as THREE.MeshStandardMaterial;
-          mat.emissiveIntensity = 0.75 + Math.sin(t * 2.4 + i * 1.7) * 0.55;
+          mat.emissiveIntensity = 0.8 + Math.sin(t * 2.5 + i * 1.7) * 0.55;
         });
       }
 
-      // Drifting clouds inside the window bounds (z ∈ [0.22, 2.32])
       for (const c of this.vista.clouds) {
-        c.mesh.position.z += c.speed * dt * (this.weather === 'clear' ? 1 : 1.55);
-        if (c.mesh.position.z > 2.36) c.mesh.position.z = 0.16;
+        c.mesh.position.z += c.speed * dt * (this.weather === 'clear' ? 1 : 1.5);
+        if (c.mesh.position.z > 1.78) c.mesh.position.z = -1.78;
         c.mesh.position.y = c.baseY + Math.sin(t * 0.7 + c.phase) * 0.03;
       }
 
-      // Rain particles inside window bounds
       if (this.weather === 'rain') {
         for (const drop of this.vista.rainDrops) {
           drop.mesh.position.y -= drop.speed * dt;
-          drop.mesh.position.z -= drop.speed * 0.12 * dt;
-          if (drop.mesh.position.y < 1.72) {
-            drop.mesh.position.y = 4.24;
-            drop.mesh.position.z = 0.08 + ((drop.mesh.position.z + 2.7) % 2.44);
+          drop.mesh.position.z -= drop.speed * 0.14 * dt;
+          if (drop.mesh.position.y < 1.32) {
+            drop.mesh.position.y = 4.44;
+            drop.mesh.position.z = -1.88 + ((drop.mesh.position.z + 5.7) % 3.74);
           }
         }
       }
 
-      // Snow particles inside window bounds
       if (this.weather === 'snow') {
         for (const flake of this.vista.snowFlakes) {
           flake.mesh.position.y -= flake.speed * dt;
           flake.mesh.position.z += Math.sin(t * 1.5 + flake.phase) * flake.drift * dt;
-          if (flake.mesh.position.y < 1.72) {
-            flake.mesh.position.y = 4.24;
+          if (flake.mesh.position.y < 1.32) {
+            flake.mesh.position.y = 4.44;
           }
-          if (flake.mesh.position.z < 0.05) flake.mesh.position.z = 2.48;
-          if (flake.mesh.position.z > 2.49) flake.mesh.position.z = 0.06;
+          if (flake.mesh.position.z < -1.9) flake.mesh.position.z = 1.84;
+          if (flake.mesh.position.z > 1.86) flake.mesh.position.z = -1.88;
         }
       }
 
-      // Gentle rising steam puffs above coffee mug
-      for (const puff of this.furniture.steamPuffs) {
+      for (const puff of this.desk.steamPuffs) {
         const cycle = (t * 0.42 + puff.phase) % 1;
         puff.mesh.position.set(
-          puff.baseX + Math.sin(cycle * Math.PI * 2 + puff.phase) * 0.06,
-          puff.baseY + cycle * 0.68,
-          puff.baseZ + Math.cos(cycle * Math.PI * 2 + puff.phase) * 0.04,
+          puff.baseX + Math.sin(cycle * Math.PI * 2 + puff.phase) * 0.045,
+          puff.baseY + cycle * 0.56,
+          puff.baseZ + Math.cos(cycle * Math.PI * 2 + puff.phase) * 0.035,
         );
-        const s = 0.08 + cycle * 0.14;
+        const s = 0.065 + cycle * 0.11;
         puff.mesh.scale.set(s, s, s);
         (puff.mesh.material as THREE.MeshStandardMaterial).opacity =
-          Math.sin(cycle * Math.PI) * (this.phase === 'night' ? 0.22 : 0.34);
+          Math.sin(cycle * Math.PI) * (this.phase === 'night' ? 0.2 : 0.28);
       }
 
-      // Animated sound wave rings above Bluetooth speaker when audio plays
       if (this.audioPlaying) {
         this.desk.speakerWaves.forEach((ring, i) => {
           const cycle = (t * 0.72 + i * 0.5) % 1;
-          ring.position.y = 0.48 + cycle * 0.46;
-          const sc = 0.6 + cycle * 1.15;
+          ring.position.y = 0.9 + cycle * 0.44;
+          const sc = 0.55 + cycle * 1.1;
           ring.scale.set(sc, sc, sc);
-          (ring.material as THREE.MeshStandardMaterial).opacity = Math.sin(cycle * Math.PI) * 0.62;
+          (ring.material as THREE.MeshStandardMaterial).opacity = Math.sin(cycle * Math.PI) * 0.65;
         });
       }
     }
 
-    const sunMoved =
+    return (
       Math.abs(this.sunLight.position.x - prevSunX) +
         Math.abs(this.sunLight.position.y - prevSunY) +
         Math.abs(this.sunLight.position.z - prevSunZ) >
-      0.015;
-    return sunMoved;
+      0.015
+    );
   }
 
   dispose() {
