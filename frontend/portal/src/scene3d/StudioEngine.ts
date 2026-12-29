@@ -36,17 +36,24 @@ const ZONE_NAME_PREFIXES: Array<[string, StudioZone]> = [
   ['zone_dog', 'dog'],
 ];
 
-const LIFT_AMOUNTS: Partial<Record<StudioZone, number>> = {
-  monitor: 0.025,
-  laptop: 0.026,
-  bookshelf: 0.024,
-  phone: 0.026,
-  frame: 0.016,
-  card: 0.028,
-  speaker: 0.03,
-  keyboard: 0.022,
-  cat: 0.018,
-  dog: 0.022,
+interface MoverGroup {
+  zone: StudioZone;
+  items: Array<{ obj: THREE.Object3D; baseY: number; baseZ: number }>;
+  liftY: number;
+  pullZ: number;
+}
+
+const LIFT_AMOUNTS: Partial<Record<StudioZone, { y: number; z: number }>> = {
+  monitor: { y: 0.025, z: 0 },
+  laptop: { y: 0.026, z: 0 },
+  bookshelf: { y: 0.012, z: 0.055 }, // Single book slides gently forward out of shelf!
+  phone: { y: 0.026, z: 0 },
+  frame: { y: 0.016, z: 0 },
+  card: { y: 0.028, z: 0 },
+  speaker: { y: 0.03, z: 0 },
+  keyboard: { y: 0.022, z: 0 },
+  cat: { y: 0.018, z: 0 },
+  dog: { y: 0.022, z: 0 },
 };
 
 const PHASE_ROOM_TINTS: Record<TimePhase, THREE.Color> = {
@@ -93,7 +100,7 @@ export class StudioEngine {
   private readonly ownedMats: THREE.Material[] = [];
 
   private readonly interactiveMeshes: THREE.Object3D[] = [];
-  private readonly zoneRoots = new Map<StudioZone, Array<{ obj: THREE.Object3D; baseY: number }>>();
+  private readonly moverGroups = new Map<string, MoverGroup>();
   private readonly roomTintMats: THREE.MeshBasicMaterial[] = [];
   private windowBackdropMat: THREE.MeshBasicMaterial | null = null;
 
@@ -129,6 +136,7 @@ export class StudioEngine {
   private petsVisible = true;
   private phaseCheckTimer = 0;
   private hoveredZone: StudioZone | null = null;
+  private hoveredMoverKey: string | null = null;
   private lastHoverPayload: HoverInfo | null = null;
   private lastCalloutsHash = '';
 
@@ -195,14 +203,17 @@ export class StudioEngine {
     return m;
   }
 
-  private addZoneMover(zone: StudioZone, obj: THREE.Object3D) {
-    let list = this.zoneRoots.get(zone);
-    if (!list) {
-      list = [];
-      this.zoneRoots.set(zone, list);
+  private addMoverItem(moverKey: string, zone: StudioZone, obj: THREE.Object3D) {
+    const spec = LIFT_AMOUNTS[zone];
+    if (!spec) return;
+    obj.userData.moverKey = moverKey;
+    let group = this.moverGroups.get(moverKey);
+    if (!group) {
+      group = { zone, items: [], liftY: spec.y, pullZ: spec.z };
+      this.moverGroups.set(moverKey, group);
     }
-    if (!list.some((item) => item.obj === obj)) {
-      list.push({ obj, baseY: obj.position.y });
+    if (!group.items.some((item) => item.obj === obj)) {
+      group.items.push({ obj, baseY: obj.position.y, baseZ: obj.position.z });
     }
   }
 
@@ -371,7 +382,7 @@ export class StudioEngine {
         const mesh = obj as THREE.Mesh;
         const name = mesh.name || '';
 
-        // 1. Bind live dynamic CanvasTextures onto both monitor screens & register them in monitor hover group!
+        // 1. Bind live dynamic CanvasTextures onto each monitor screen & pair with its own left/right chassis!
         if (name === 'zone_monitor_left_screen') {
           const mat = this.trackMat(
             new THREE.MeshBasicMaterial({ map: this.portfolioTex, toneMapped: false }),
@@ -379,7 +390,7 @@ export class StudioEngine {
           mesh.material = mat;
           mesh.userData.zone = 'monitor';
           this.interactiveMeshes.push(mesh);
-          this.addZoneMover('monitor', mesh);
+          this.addMoverItem('zone_monitor_left', 'monitor', mesh);
           return;
         }
         if (name === 'zone_monitor_right_screen') {
@@ -389,7 +400,7 @@ export class StudioEngine {
           mesh.material = mat;
           mesh.userData.zone = 'monitor';
           this.interactiveMeshes.push(mesh);
-          this.addZoneMover('monitor', mesh);
+          this.addMoverItem('zone_monitor_right', 'monitor', mesh);
           return;
         }
 
@@ -432,9 +443,8 @@ export class StudioEngine {
           }
         }
 
-        // 2. Wire interactive hit-testing zones & synchronized multi-mesh hover/pet movers
+        // 2. Wire interactive hit-testing zones & per-item hover movers (each book/box/monitor moves independently!)
         if (name === 'Glow_PC' || name === 'zone_laptop_pc') {
-          // Heavy under-desk PC tower opens Software Downloads on click, stays grounded on floor
           mesh.userData.zone = 'laptop';
           this.interactiveMeshes.push(mesh);
           return;
@@ -443,8 +453,9 @@ export class StudioEngine {
           if (name === prefix || name.startsWith(`${prefix}_`)) {
             mesh.userData.zone = zone;
             this.interactiveMeshes.push(mesh);
-            if (name === prefix) {
-              this.addZoneMover(zone, mesh);
+            if (zone !== 'window' && zone !== 'cat' && zone !== 'dog') {
+              // Each book (`zone_bookshelf_book_XX`), olive box (`zone_laptop_0/1`), or monitor (`zone_monitor_left/right`) has its own moverKey!
+              this.addMoverItem(name, zone, mesh);
             }
             if (zone === 'cat' && name === 'zone_cat') {
               this.catObj = mesh;
@@ -603,7 +614,7 @@ export class StudioEngine {
     }
   }
 
-  private pickZone(clientX: number, clientY: number): StudioZone | null {
+  private pickHit(clientX: number, clientY: number): { zone: StudioZone; moverKey: string | null } | null {
     const rect = this.canvas.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return null;
     this.ndc.set(
@@ -624,7 +635,9 @@ export class StudioEngine {
       }
       if (!visible) continue;
       const z = hit.object.userData.zone as StudioZone | undefined;
-      if (z) return z;
+      if (z) {
+        return { zone: z, moverKey: (hit.object.userData.moverKey as string | undefined) ?? null };
+      }
     }
     return null;
   }
@@ -702,10 +715,11 @@ export class StudioEngine {
     }
 
     if (e.pointerType !== 'touch') {
-      const hit = this.pickZone(e.clientX, e.clientY);
-      this.hoveredZone = hit;
+      const hit = this.pickHit(e.clientX, e.clientY);
+      this.hoveredZone = hit?.zone ?? null;
+      this.hoveredMoverKey = hit?.moverKey ?? null;
       this.canvas.style.cursor = hit ? 'pointer' : 'grab';
-      this.emitHoverTooltip(hit);
+      this.emitHoverTooltip(this.hoveredZone);
     }
   };
 
@@ -727,10 +741,10 @@ export class StudioEngine {
     }
 
     if (wasSingleClick) {
-      const hit = this.pickZone(e.clientX, e.clientY);
+      const hit = this.pickHit(e.clientX, e.clientY);
       if (hit) {
         this.audio.playClick();
-        this.callbacks.onSelectZone(hit);
+        this.callbacks.onSelectZone(hit.zone);
       } else if (this.rig.getFocusedZone()) {
         this.rig.focusZone(null);
       }
@@ -741,6 +755,7 @@ export class StudioEngine {
 
   private onPointerLeave = () => {
     this.hoveredZone = null;
+    this.hoveredMoverKey = null;
     this.emitHoverTooltip(null);
     if (this.activePointers.size === 0) {
       this.rig.freezeAtCurrent();
@@ -752,6 +767,7 @@ export class StudioEngine {
     this.dragPointerId = null;
     this.pinchStartDist = 0;
     this.hoveredZone = null;
+    this.hoveredMoverKey = null;
     this.emitHoverTooltip(null);
     this.rig.freezeAtCurrent();
     this.canvas.style.cursor = 'grab';
@@ -831,15 +847,13 @@ export class StudioEngine {
       sp.material.opacity = THREE.MathUtils.lerp(sp.material.opacity, targetHalo + pulse, tintLerp);
     }
 
-    // Subtle vertical hover lift moving every linked mesh of a zone in lockstep
+    // Per-item hover animation: only the exact hovered book slides out, or single monitor/box lifts!
     const liftLerp = this.reducedMotion ? 1 : 1 - Math.exp(-dt * 12);
-    this.zoneRoots.forEach((items, zone) => {
-      if (zone === 'cat' || zone === 'dog') return;
-      const lift = LIFT_AMOUNTS[zone];
-      if (!lift) return;
-      const active = this.hoveredZone === zone && this.activePointers.size === 0;
-      for (const { obj, baseY } of items) {
-        obj.position.y = THREE.MathUtils.lerp(obj.position.y, baseY + (active ? lift : 0), liftLerp);
+    this.moverGroups.forEach((group, key) => {
+      const active = this.hoveredMoverKey === key && this.activePointers.size === 0;
+      for (const { obj, baseY, baseZ } of group.items) {
+        obj.position.y = THREE.MathUtils.lerp(obj.position.y, baseY + (active ? group.liftY : 0), liftLerp);
+        obj.position.z = THREE.MathUtils.lerp(obj.position.z, baseZ + (active ? group.pullZ : 0), liftLerp);
       }
     });
 
