@@ -26,6 +26,7 @@ export function TopBarActions({
 
   return (
     <div className="fixed right-4 top-4 z-30 flex items-center gap-2">
+      <a href="/3d" className="portal-glass flex h-9 items-center rounded-full px-3 text-xs font-semibold text-white hover:bg-white/25" title="进入 3D 工作室">3D</a>
       <button
         type="button"
         onClick={onToggleSoftware}
