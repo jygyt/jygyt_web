@@ -34,10 +34,10 @@ const CAT_MESSAGES = [
 ];
 
 const DOG_MESSAGES = [
-  '小比熊「糯米」开心地摇起了毛茸茸的小尾巴！',
-  '小比熊「糯米」歪着棉花糖小圆头对你笑眯眯的 ～',
-  '小比熊「糯米」蹦跶了一下，轻轻蹭了蹭你的裤脚',
-  '小比熊「糯米」颈间的小黄铜铃铛叮当作响！',
+  '旺财开心地摇起了毛茸茸的大尾巴！',
+  '旺财歪着棉花糖小圆头对你笑眯眯的 ～',
+  '旺财蹦跶了一下，抬起小前爪想跟你握手',
+  '旺财晃了晃雪白的蓬松脑袋，好开心！',
 ];
 
 export default function StudioPage() {
@@ -60,6 +60,7 @@ export default function StudioPage() {
   const [softwareRetry, setSoftwareRetry] = useState(0);
 
   const [webglFailed, setWebglFailed] = useState(false);
+  const [modelProgress, setModelProgress] = useState(0);
   const [activePanel, setActivePanel] = useState<PanelZone | null>(null);
   const [windowControlsOpen, setWindowControlsOpen] = useState(false);
   const [isFocused, setIsFocused] = useState(false);
@@ -219,6 +220,7 @@ export default function StudioPage() {
           onHoverChange: (info) => setHoverInfo(info),
           onCalloutsUpdate: (next) => calloutsRef.current?.updatePositions(next),
           onPhaseChange: (nextPhase) => setPhase(nextPhase),
+          onLoadProgress: (ratio) => setModelProgress(ratio),
         },
       );
       engineRef.current = engine;
@@ -375,9 +377,23 @@ export default function StudioPage() {
         ref={calloutsRef}
         phase={phase}
         softwareCount={softwareList.length}
-        visible={!webglFailed && !activePanel && !windowControlsOpen}
+        visible={!webglFailed && modelProgress >= 1 && !activePanel && !windowControlsOpen}
         onSelect={(zone) => handleZoneSelectRef.current(zone)}
       />
+
+      {!webglFailed && modelProgress < 1 && (
+        <div className="pointer-events-none fixed inset-0 z-20 flex flex-col items-center justify-center gap-2.5">
+          <div className="h-1.5 w-44 overflow-hidden rounded-full bg-white/55 shadow-xs backdrop-blur-sm">
+            <div
+              className="h-full rounded-full bg-[#67724d] transition-[width] duration-150"
+              style={{ width: `${Math.max(12, Math.round(modelProgress * 100))}%` }}
+            />
+          </div>
+          <p className={`text-xs font-medium ${isNight ? 'text-slate-200' : 'text-[#5b4638]'}`}>
+            正在加载 3D 工作室场景 {Math.round(modelProgress * 100)}%
+          </p>
+        </div>
+      )}
 
       <StudioHeader
         title={profile?.title || 'YUNZAI'}

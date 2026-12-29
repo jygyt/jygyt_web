@@ -1,12 +1,12 @@
 import * as THREE from 'three';
 import { STUDIO_ZONES, type StudioZone } from '../types';
 
-// Low-angle telephoto perspective (~28deg FOV) matching the cinematic 3/4 mockup framing
-const DEFAULT_AZIMUTH = 0.44;
-const DEFAULT_ELEVATION = 0.43;
-const DEFAULT_TARGET = new THREE.Vector3(-0.08, 2.15, -0.32);
+// Exact 1:1 camera matching Blender 50mm lens on 16:9 (vertical FOV ~23deg, location (4.20, 4.45, 9.45))
+const DEFAULT_AZIMUTH = 0.415;
+const DEFAULT_ELEVATION = 0.305;
+const DEFAULT_TARGET = new THREE.Vector3(0.02, 1.18, -0.08);
 const DEFAULT_ZOOM = 1.0;
-const BASE_DISTANCE = 17.6;
+const BASE_DISTANCE = 10.9;
 
 export class CameraRig {
   readonly camera: THREE.PerspectiveCamera;
@@ -29,7 +29,7 @@ export class CameraRig {
   private viewportHeight = 1;
 
   constructor() {
-    this.camera = new THREE.PerspectiveCamera(28, 16 / 9, 0.5, 80);
+    this.camera = new THREE.PerspectiveCamera(23, 16 / 9, 0.25, 60);
     this.applyCameraTransform();
   }
 
@@ -48,12 +48,10 @@ export class CameraRig {
 
   endDrag(_nx?: number, _ny?: number) {
     this.isDragging = false;
-    // Lock target to current smoothed angle upon release so there is zero trailing drift or rebound
     this.targetAzimuth = this.currentAzimuth;
     this.targetElevation = this.currentElevation;
   }
 
-  /** Called on pointerleave / window blur / focus return so camera stays 100% still */
   freezeAtCurrent() {
     this.isDragging = false;
     this.targetAzimuth = this.currentAzimuth;
@@ -61,9 +59,9 @@ export class CameraRig {
   }
 
   setOrbitAbsolute(azimuth: number, elevation?: number) {
-    this.targetAzimuth = THREE.MathUtils.clamp(azimuth, 0.14, 1.12);
+    this.targetAzimuth = THREE.MathUtils.clamp(azimuth, 0.12, 1.08);
     if (typeof elevation === 'number') {
-      this.targetElevation = THREE.MathUtils.clamp(elevation, 0.24, 0.66);
+      this.targetElevation = THREE.MathUtils.clamp(elevation, 0.18, 0.58);
     }
   }
 
@@ -76,11 +74,11 @@ export class CameraRig {
   }
 
   adjustZoom(delta: number) {
-    this.targetZoom = THREE.MathUtils.clamp(this.targetZoom + delta, 0.82, 1.9);
+    this.targetZoom = THREE.MathUtils.clamp(this.targetZoom + delta, 0.82, 2.0);
   }
 
   setZoomAbsolute(zoom: number) {
-    this.targetZoom = THREE.MathUtils.clamp(zoom, 0.82, 1.9);
+    this.targetZoom = THREE.MathUtils.clamp(zoom, 0.82, 2.0);
   }
 
   getTargetZoom(): number {
@@ -88,8 +86,7 @@ export class CameraRig {
   }
 
   setPointerNdc(_nx: number, _ny: number) {
-    // Passive hover camera drift intentionally disabled so camera stays rock-solid
-    // after dragging, releasing, leaving the canvas, or returning window focus.
+    // Passive hover drift disabled so camera never shifts unexpectedly after dragging or refocusing
   }
 
   focusZone(zone: StudioZone | null) {
@@ -102,8 +99,8 @@ export class CameraRig {
     }
     const spec = STUDIO_ZONES[zone].focus;
     this.targetLookAt.set(spec.target[0], spec.target[1], spec.target[2]);
-    this.targetAzimuth = spec.azimuth * 0.82;
-    this.targetElevation = 0.34;
+    this.targetAzimuth = spec.azimuth;
+    this.targetElevation = 0.25;
     this.targetZoom = spec.zoom;
   }
 
@@ -132,7 +129,7 @@ export class CameraRig {
 
   private applyCameraTransform() {
     const aspect = this.viewportWidth / this.viewportHeight;
-    const portraitScale = aspect < 1.15 ? 1.18 / Math.max(0.48, aspect) : 1.0;
+    const portraitScale = aspect < 1.25 ? 1.28 / Math.max(0.46, aspect) : 1.0;
     const dist = (BASE_DISTANCE * portraitScale) / this.currentZoom;
 
     const horiz = dist * Math.cos(this.currentElevation);
@@ -145,7 +142,6 @@ export class CameraRig {
     );
     this.camera.lookAt(this.currentLookAt);
     this.camera.updateProjectionMatrix();
-    // Ensure matrixWorld & matrixWorldInverse are fresh immediately for 0-lag 3D->2D callout projection
     this.camera.updateMatrixWorld(true);
   }
 }
