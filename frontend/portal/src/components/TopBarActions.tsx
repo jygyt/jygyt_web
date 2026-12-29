@@ -1,22 +1,26 @@
-import { Download, Eye, EyeOff, Globe, Network, Shield, SlidersHorizontal } from 'lucide-react';
+import { Box, Download, Eye, EyeOff, Globe, Network, Shield, SlidersHorizontal } from 'lucide-react';
 import { toast } from 'sonner';
 import { useLocalPrefStore } from '@/stores/useLocalPrefStore';
 
 interface TopBarActionsProps {
+  show3D: boolean;
   softwareActive: boolean;
   softwareCount: number;
   hasIntranet: boolean;
   minimalMode: boolean;
+  onEnter3D: () => void;
   onToggleMinimal: () => void;
   onToggleSoftware: () => void;
   onOpenPrefs: () => void;
 }
 
 export function TopBarActions({
+  show3D,
   softwareActive,
   softwareCount,
   hasIntranet,
   minimalMode,
+  onEnter3D,
   onToggleMinimal,
   onToggleSoftware,
   onOpenPrefs,
@@ -26,7 +30,29 @@ export function TopBarActions({
 
   return (
     <div className="fixed right-4 top-4 z-30 flex items-center gap-2">
-      <a href="/3d" className="portal-glass flex h-9 items-center rounded-full px-3 text-xs font-semibold text-white hover:bg-white/25" title="进入 3D 工作室">3D</a>
+      {show3D && (
+        <div
+          role="group"
+          aria-label="显示模式切换"
+          className="portal-glass flex h-9 items-center rounded-full p-0.5 text-xs font-semibold text-white"
+        >
+          <span className="rounded-full bg-white/25 px-2.5 py-1 text-white">2D</span>
+          <a
+            href="/3d"
+            onClick={(e) => {
+              if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+              e.preventDefault();
+              onEnter3D();
+            }}
+            className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-zinc-200 transition-colors hover:bg-white/15 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
+            title="切换至 3D 个人工作室"
+            aria-label="切换至 3D 个人工作室"
+          >
+            <Box className="size-3.5" />
+            <span>3D</span>
+          </a>
+        </div>
+      )}
       <button
         type="button"
         onClick={onToggleSoftware}

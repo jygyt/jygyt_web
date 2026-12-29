@@ -2,8 +2,10 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 
 export type NetworkMode = 'public' | 'intranet';
+export type ViewModePreference = '2d' | '3d' | null;
 
 interface LocalPrefState {
+  preferredMode: ViewModePreference;
   minimalMode: boolean;
   networkMode: NetworkMode;
   selectedEngineId: string | null;
@@ -13,6 +15,7 @@ interface LocalPrefState {
   showSecondsOverride: boolean | null;
   showLunarOverride: boolean | null;
   searchHistory: string[];
+  setPreferredMode: (mode: ViewModePreference) => void;
   toggleMinimalMode: () => void;
   setMinimalMode: (v: boolean) => void;
   toggleNetworkMode: () => NetworkMode;
@@ -30,6 +33,7 @@ interface LocalPrefState {
 export const useLocalPrefStore = create<LocalPrefState>()(
   persist(
     (set, get) => ({
+      preferredMode: null,
       minimalMode: false,
       networkMode: 'public',
       selectedEngineId: null,
@@ -39,6 +43,7 @@ export const useLocalPrefStore = create<LocalPrefState>()(
       showSecondsOverride: null,
       showLunarOverride: null,
       searchHistory: [],
+      setPreferredMode: (preferredMode) => set({ preferredMode }),
       toggleMinimalMode: () => set((s) => ({ minimalMode: !s.minimalMode })),
       setMinimalMode: (minimalMode) => set({ minimalMode }),
       toggleNetworkMode: () => {

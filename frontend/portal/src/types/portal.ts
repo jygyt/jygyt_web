@@ -37,11 +37,23 @@ export interface SearchConfigSetting {
   openInNewTab: boolean;
 }
 
+export interface Studio3DSetting {
+  enabled: boolean;
+  defaultMode: '2d' | '3d';
+  timeMode: 'auto' | 'day' | 'sunset' | 'night';
+  weather: 'clear' | 'rain' | 'snow';
+  enableAudio: boolean;
+  enableCat: boolean;
+  tagline?: string;
+  catName?: string;
+}
+
 export interface PortalSettings {
   site_profile?: SiteProfileSetting;
   default_theme?: DefaultThemeSetting;
   clock_config?: ClockConfigSetting;
   search_config?: SearchConfigSetting;
+  studio_3d?: Studio3DSetting;
 }
 
 export interface NavGroup {

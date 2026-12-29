@@ -127,9 +127,16 @@ export const settingsRoute = createRoute({
   path: '/settings',
   validateSearch: (
     search: Record<string, unknown>,
-  ): { section?: 'profile' | 'theme' | 'clock' | 'health' | 'security' } => {
+  ): { section?: 'profile' | 'theme' | 'clock' | 'studio3d' | 'health' | 'security' } => {
     const s = search.section;
-    if (s === 'profile' || s === 'theme' || s === 'clock' || s === 'health' || s === 'security') {
+    if (
+      s === 'profile' ||
+      s === 'theme' ||
+      s === 'clock' ||
+      s === 'studio3d' ||
+      s === 'health' ||
+      s === 'security'
+    ) {
       return { section: s };
     }
     return {};

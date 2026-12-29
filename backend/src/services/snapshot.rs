@@ -16,6 +16,7 @@ pub const ALLOWED_SETTINGS_KEYS: &[&str] = &[
     "clock_config",
     "search_config",
     "health_check",
+    "studio_3d",
 ];
 
 pub fn validate_settings_map(payload: &Map<String, Value>, allow_empty: bool) -> AppResult<()> {
@@ -128,6 +129,49 @@ pub fn validate_settings_map(payload: &Map<String, Value>, allow_empty: bool) ->
             return Err(AppError::BadRequest(
                 "探活超时需在 1000 至 15000 毫秒之间".into(),
             ));
+        }
+    }
+
+    if let Some(studio) = payload.get("studio_3d").and_then(Value::as_object) {
+        if let Some(mode) = studio.get("defaultMode").and_then(Value::as_str)
+            && !matches!(mode, "2d" | "3d")
+        {
+            return Err(AppError::BadRequest(
+                "3D 工作室默认模式仅支持 2d 或 3d".into(),
+            ));
+        }
+        if let Some(time_mode) = studio.get("timeMode").and_then(Value::as_str)
+            && !matches!(time_mode, "auto" | "day" | "sunset" | "night")
+        {
+            return Err(AppError::BadRequest("不支持的 3D 昼夜光照模式".into()));
+        }
+        if let Some(weather) = studio.get("weather").and_then(Value::as_str)
+            && !matches!(weather, "clear" | "rain" | "snow")
+        {
+            return Err(AppError::BadRequest("不支持的 3D 窗外天气类型".into()));
+        }
+        for (field, label, max_chars) in [
+            ("tagline", "3D 工作室副标", 64usize),
+            ("catName", "小猫昵称", 32usize),
+        ] {
+            if let Some(s) = studio.get(field).and_then(Value::as_str)
+                && s.chars().count() > max_chars
+            {
+                return Err(AppError::BadRequest(format!(
+                    "{label}长度不能超过 {max_chars} 个字符"
+                )));
+            }
+        }
+        for (field, label) in [
+            ("enabled", "启用 3D 工作室"),
+            ("enableAudio", "允许环境音效"),
+            ("enableCat", "展示互动小猫"),
+        ] {
+            if let Some(v) = studio.get(field)
+                && !v.is_boolean()
+            {
+                return Err(AppError::BadRequest(format!("{label} 必须为布尔值")));
+            }
         }
     }
 
@@ -528,5 +572,27 @@ mod tests {
         let mut overlong_group = minimal_payload();
         overlong_group.groups[0].name = "分".repeat(65);
         assert!(validate_backup_payload(&overlong_group).is_err());
+
+        let mut valid_studio = minimal_payload();
+        valid_studio.settings.insert(
+            "studio_3d".into(),
+            json!({
+                "enabled": true,
+                "defaultMode": "3d",
+                "timeMode": "sunset",
+                "weather": "snow",
+                "enableAudio": true,
+                "enableCat": true,
+                "tagline": "PERSONAL STUDIO",
+                "catName": "橘子"
+            }),
+        );
+        assert!(validate_backup_payload(&valid_studio).is_ok());
+
+        let mut bad_studio = minimal_payload();
+        bad_studio
+            .settings
+            .insert("studio_3d".into(), json!({ "weather": "tornado" }));
+        assert!(validate_backup_payload(&bad_studio).is_err());
     }
 }

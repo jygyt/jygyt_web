@@ -14,6 +14,7 @@ import { useLocalPrefStore } from '@/stores/useLocalPrefStore';
 import { usePortalStore, type ActiveNavView } from '@/stores/usePortalStore';
 import type { NavSite, SoftwareApp } from '@/types/portal';
 import { applySiteProfileHead } from '@/utils/head';
+import { navigatePortal, PORTAL_NAVIGATE_EVENT } from '@/utils/navigation';
 
 const SoftwareDetailPage = lazy(async () => ({
   default: (await import('@/components/SoftwareDetailPage')).SoftwareDetailPage,
@@ -64,6 +65,8 @@ export function App() {
     usePortalStore();
 
   const {
+    preferredMode,
+    setPreferredMode,
     minimalMode: preferredMinimal,
     setMinimalMode,
     toggleMinimalMode,
@@ -100,18 +103,7 @@ export function App() {
   const detailSlug = route.kind === 'software_detail' ? route.slug : null;
 
   const navigate = useCallback((nextUrl: string, replace = false) => {
-    const currentUrl = `${window.location.pathname}${window.location.search}`;
-    if (currentUrl !== nextUrl) {
-      if (replace) {
-        window.history.replaceState(null, '', nextUrl);
-      } else {
-        window.history.pushState(null, '', nextUrl);
-      }
-    }
-    setLocationState({
-      pathname: window.location.pathname,
-      search: window.location.search,
-    });
+    navigatePortal(nextUrl, replace);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
@@ -126,8 +118,33 @@ export function App() {
         search: window.location.search,
       });
     window.addEventListener('popstate', sync);
-    return () => window.removeEventListener('popstate', sync);
+    window.addEventListener(PORTAL_NAVIGATE_EVENT, sync);
+    return () => {
+      window.removeEventListener('popstate', sync);
+      window.removeEventListener(PORTAL_NAVIGATE_EVENT, sync);
+    };
   }, []);
+
+  // Honor backend defaultMode='3d' for first-time visitors on pure `/`
+  useEffect(() => {
+    if (loading || route.kind !== 'home') return;
+    const sp = new URLSearchParams(locationState.search);
+    if (sp.get('mode') === '2d') {
+      setPreferredMode('2d');
+      sp.delete('mode');
+      const qs = sp.toString();
+      navigatePortal(qs ? `/?${qs}` : '/', true);
+      return;
+    }
+    if (
+      !locationState.search &&
+      preferredMode === null &&
+      settings.studio_3d?.enabled !== false &&
+      settings.studio_3d?.defaultMode === '3d'
+    ) {
+      navigatePortal('/3d', true);
+    }
+  }, [loading, route.kind, locationState.search, preferredMode, settings.studio_3d, setPreferredMode]);
 
   // Synchronize active view with URL route, query params, and configured homepage layout
   useEffect(() => {
@@ -500,10 +517,15 @@ export function App() {
     <div className="relative flex min-h-screen flex-col">
       {wallpaper}
       <TopBarActions
+        show3D={settings.studio_3d?.enabled !== false}
         softwareActive={activeGroupId === 'software' && !minimalMode}
         softwareCount={softwareList.length}
         hasIntranet={hasIntranet}
         minimalMode={minimalMode}
+        onEnter3D={() => {
+          setPreferredMode('3d');
+          navigatePortal('/3d');
+        }}
         onToggleMinimal={handleToggleMinimal}
         onToggleSoftware={() => {
           selectView(activeGroupId === 'software' ? 'all' : 'software');

@@ -254,6 +254,9 @@ async fn seo_meta(
 
     let html = if pathname.is_empty() || pathname == "/" || pathname == "/index.html" {
         render_seo_head_html(site_title, site_desc, keywords, share_image, favicon)
+    } else if pathname == "/3d" || pathname == "/3d/" {
+        let full_title = format!("3D 工作室 · {site_title}");
+        render_seo_head_html(&full_title, site_desc, keywords, share_image, favicon)
     } else if pathname == "/software" || pathname == "/software/" {
         let full_title = format!("软件下载 · {site_title}");
         render_seo_head_html(&full_title, site_desc, keywords, share_image, favicon)
@@ -321,7 +324,7 @@ async fn seo_meta(
 
 async fn bootstrap(State(state): State<AppState>, req_headers: HeaderMap) -> AppResult<Response> {
     let setting_rows: Vec<(String, Value)> = sqlx::query_as(
-        "SELECT key, value FROM site_settings WHERE key IN ('site_profile','default_theme','search_config','clock_config') ORDER BY key",
+        "SELECT key, value FROM site_settings WHERE key IN ('site_profile','default_theme','search_config','clock_config','studio_3d') ORDER BY key",
     )
     .fetch_all(&state.pool)
     .await?;

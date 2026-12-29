@@ -1,6 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Activity, KeyRound, LogOut, Palette, Search, Shield, Sliders, Upload } from 'lucide-react';
+import {
+  Activity,
+  Box,
+  ExternalLink,
+  KeyRound,
+  LogOut,
+  Palette,
+  Search,
+  Shield,
+  Sliders,
+  Upload,
+} from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/controls';
@@ -10,7 +21,7 @@ import { PublishTokensSection } from '@/features/settings/PublishTokensSection';
 import { adminApi, type SettingsMap } from '@/lib/api';
 import { settingsRoute } from '@/router';
 
-type SettingsSection = 'profile' | 'theme' | 'clock' | 'health' | 'security';
+type SettingsSection = 'profile' | 'theme' | 'clock' | 'studio3d' | 'health' | 'security';
 
 const SECTION_DEFAULTS: SettingsMap = {
   site_profile: {
@@ -48,6 +59,16 @@ const SECTION_DEFAULTS: SettingsMap = {
     enabled: false,
     intervalSeconds: 300,
     timeoutMs: 4000,
+  },
+  studio_3d: {
+    enabled: true,
+    defaultMode: '2d',
+    timeMode: 'auto',
+    weather: 'clear',
+    enableAudio: true,
+    enableCat: true,
+    tagline: 'PERSONAL STUDIO',
+    catName: '橘子',
   },
 };
 
@@ -192,6 +213,7 @@ export function SettingsPage() {
   const theme = (draft.default_theme ?? {}) as Record<string, unknown>;
   const clock = (draft.clock_config ?? {}) as Record<string, boolean>;
   const search = (draft.search_config ?? {}) as Record<string, unknown>;
+  const studio3d = (draft.studio_3d ?? {}) as Record<string, unknown>;
   const health = (draft.health_check ?? {}) as Record<string, unknown>;
 
   const newPwdChars = [...newPassword].length;
@@ -228,6 +250,7 @@ export function SettingsPage() {
               ['profile', '站点信息', Sliders],
               ['theme', '默认主题', Palette],
               ['clock', '时钟与搜索', Search],
+              ['studio3d', '3D 工作室', Box],
               ['health', '定时探活', Activity],
               ['security', '安全与会话', Shield],
             ] as const
@@ -728,6 +751,130 @@ export function SettingsPage() {
               <div className="pt-2">
                 <Button type="submit" disabled={saveMut.isPending}>
                   保存时钟与搜索配置
+                </Button>
+              </div>
+            </form>
+          )}
+
+          {section === 'studio3d' && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                saveKeys(['studio_3d']);
+              }}
+              className="space-y-4"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-base font-semibold">3D 个人工作室配置</h2>
+                  <p className="mt-0.5 text-xs text-muted-foreground">
+                    控制前台 2D/3D 模式入口、默认光照与天气氛围以及桌宠交互选项。
+                  </p>
+                </div>
+                <Button type="button" variant="outline" size="sm" asChild>
+                  <a href="/3d" target="_blank" rel="noopener noreferrer">
+                    <ExternalLink className="size-3.5" />
+                    预览 3D 工作室
+                  </a>
+                </Button>
+              </div>
+
+              <div className="space-y-2">
+                <div className="flex items-center justify-between rounded-md bg-muted/40 px-3 py-2.5">
+                  <div>
+                    <span className="text-xs font-medium">启用 3D 工作室模式</span>
+                    <p className="text-[11px] text-muted-foreground">
+                      关闭后，2D 首页将隐藏右上角 3D 入口并停用自动进入 3D
+                    </p>
+                  </div>
+                  <Switch
+                    checked={Boolean(studio3d.enabled ?? true)}
+                    onCheckedChange={(v) => updateGroupField('studio_3d', 'enabled', v)}
+                  />
+                </div>
+
+                <div className="flex items-center justify-between rounded-md bg-muted/40 px-3 py-2.5">
+                  <span className="text-xs font-medium">允许环境白噪音与交互音效</span>
+                  <Switch
+                    checked={Boolean(studio3d.enableAudio ?? true)}
+                    onCheckedChange={(v) => updateGroupField('studio_3d', 'enableAudio', v)}
+                  />
+                </div>
+
+                <div className="flex items-center justify-between rounded-md bg-muted/40 px-3 py-2.5">
+                  <span className="text-xs font-medium">在场景中展示可抚摸的小猫</span>
+                  <Switch
+                    checked={Boolean(studio3d.enableCat ?? true)}
+                    onCheckedChange={(v) => updateGroupField('studio_3d', 'enableCat', v)}
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-muted-foreground">首次访问默认模式</label>
+                  <select
+                    value={String(studio3d.defaultMode ?? '2d')}
+                    onChange={(e) => updateGroupField('studio_3d', 'defaultMode', e.target.value)}
+                    className="flex h-9 w-full rounded-md border border-input bg-card px-3 text-sm"
+                  >
+                    <option value="2d">2D 导航首页（默认）</option>
+                    <option value="3d">3D 工作室优先</option>
+                  </select>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-muted-foreground">默认昼夜光照</label>
+                  <select
+                    value={String(studio3d.timeMode ?? 'auto')}
+                    onChange={(e) => updateGroupField('studio_3d', 'timeMode', e.target.value)}
+                    className="flex h-9 w-full rounded-md border border-input bg-card px-3 text-sm"
+                  >
+                    <option value="auto">跟随本地时间自动切换</option>
+                    <option value="day">温暖白昼</option>
+                    <option value="sunset">日落黄昏</option>
+                    <option value="night">静谧夜景</option>
+                  </select>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-muted-foreground">默认窗外天气</label>
+                  <select
+                    value={String(studio3d.weather ?? 'clear')}
+                    onChange={(e) => updateGroupField('studio_3d', 'weather', e.target.value)}
+                    className="flex h-9 w-full rounded-md border border-input bg-card px-3 text-sm"
+                  >
+                    <option value="clear">晴朗微云</option>
+                    <option value="rain">细雨绵绵</option>
+                    <option value="snow">漫天飘雪</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-muted-foreground">工作室英文副标</label>
+                  <Input
+                    maxLength={64}
+                    placeholder="PERSONAL STUDIO"
+                    value={String(studio3d.tagline ?? 'PERSONAL STUDIO')}
+                    onChange={(e) => updateGroupField('studio_3d', 'tagline', e.target.value)}
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-muted-foreground">桌宠小猫昵称</label>
+                  <Input
+                    maxLength={32}
+                    placeholder="橘子"
+                    value={String(studio3d.catName ?? '橘子')}
+                    onChange={(e) => updateGroupField('studio_3d', 'catName', e.target.value)}
+                  />
+                </div>
+              </div>
+
+              <div className="pt-2">
+                <Button type="submit" disabled={saveMut.isPending}>
+                  保存 3D 工作室配置
                 </Button>
               </div>
             </form>

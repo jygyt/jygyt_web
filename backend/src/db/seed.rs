@@ -96,6 +96,19 @@ async fn seed_default_settings(pool: &PgPool) -> Result<(), String> {
                 "timeoutMs": 4000
             }),
         ),
+        (
+            "studio_3d",
+            json!({
+                "enabled": true,
+                "defaultMode": "2d",
+                "timeMode": "auto",
+                "weather": "clear",
+                "enableAudio": true,
+                "enableCat": true,
+                "tagline": "PERSONAL STUDIO",
+                "catName": "橘子"
+            }),
+        ),
     ];
 
     for (key, value) in defaults {
