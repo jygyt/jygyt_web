@@ -38,11 +38,13 @@ const ZONE_NAME_PREFIXES: Array<[string, StudioZone]> = [
 
 const LIFT_AMOUNTS: Partial<Record<StudioZone, number>> = {
   monitor: 0.025,
-  laptop: 0.028,
-  phone: 0.028,
-  card: 0.03,
-  speaker: 0.032,
-  keyboard: 0.024,
+  laptop: 0.025,
+  bookshelf: 0.016,
+  phone: 0.026,
+  frame: 0.016,
+  card: 0.028,
+  speaker: 0.03,
+  keyboard: 0.022,
   cat: 0.018,
   dog: 0.022,
 };
@@ -91,7 +93,7 @@ export class StudioEngine {
   private readonly ownedMats: THREE.Material[] = [];
 
   private readonly interactiveMeshes: THREE.Object3D[] = [];
-  private readonly zoneRoots = new Map<StudioZone, { obj: THREE.Object3D; baseY: number }>();
+  private readonly zoneRoots = new Map<StudioZone, Array<{ obj: THREE.Object3D; baseY: number }>>();
   private readonly roomTintMats: THREE.MeshBasicMaterial[] = [];
   private windowBackdropMat: THREE.MeshBasicMaterial | null = null;
 
@@ -191,6 +193,17 @@ export class StudioEngine {
   private trackMat<T extends THREE.Material>(m: T): T {
     this.ownedMats.push(m);
     return m;
+  }
+
+  private addZoneMover(zone: StudioZone, obj: THREE.Object3D) {
+    let list = this.zoneRoots.get(zone);
+    if (!list) {
+      list = [];
+      this.zoneRoots.set(zone, list);
+    }
+    if (!list.some((item) => item.obj === obj)) {
+      list.push({ obj, baseY: obj.position.y });
+    }
   }
 
   private buildDynamicFxLayers() {
@@ -358,7 +371,7 @@ export class StudioEngine {
         const mesh = obj as THREE.Mesh;
         const name = mesh.name || '';
 
-        // 1. Bind live dynamic CanvasTextures onto both monitor screens!
+        // 1. Bind live dynamic CanvasTextures onto both monitor screens & register them in monitor hover group!
         if (name === 'zone_monitor_left_screen') {
           const mat = this.trackMat(
             new THREE.MeshBasicMaterial({ map: this.portfolioTex, toneMapped: false }),
@@ -366,6 +379,7 @@ export class StudioEngine {
           mesh.material = mat;
           mesh.userData.zone = 'monitor';
           this.interactiveMeshes.push(mesh);
+          this.addZoneMover('monitor', mesh);
           return;
         }
         if (name === 'zone_monitor_right_screen') {
@@ -375,6 +389,7 @@ export class StudioEngine {
           mesh.material = mat;
           mesh.userData.zone = 'monitor';
           this.interactiveMeshes.push(mesh);
+          this.addZoneMover('monitor', mesh);
           return;
         }
 
@@ -417,13 +432,19 @@ export class StudioEngine {
           }
         }
 
-        // 2. Wire interactive hit-testing zones & hover/pet pivots
+        // 2. Wire interactive hit-testing zones & synchronized multi-mesh hover/pet movers
+        if (name === 'Glow_PC') {
+          mesh.userData.zone = 'laptop';
+          this.interactiveMeshes.push(mesh);
+          this.addZoneMover('laptop', mesh);
+          return;
+        }
         for (const [prefix, zone] of ZONE_NAME_PREFIXES) {
           if (name === prefix || name.startsWith(`${prefix}_`)) {
             mesh.userData.zone = zone;
             this.interactiveMeshes.push(mesh);
-            if (!this.zoneRoots.has(zone) && name === prefix) {
-              this.zoneRoots.set(zone, { obj: mesh, baseY: mesh.position.y });
+            if (name === prefix) {
+              this.addZoneMover(zone, mesh);
             }
             if (zone === 'cat' && name === 'zone_cat') {
               this.catObj = mesh;
@@ -810,14 +831,16 @@ export class StudioEngine {
       sp.material.opacity = THREE.MathUtils.lerp(sp.material.opacity, targetHalo + pulse, tintLerp);
     }
 
-    // Subtle vertical hover lift for interactive props
+    // Subtle vertical hover lift moving every linked mesh of a zone in lockstep
     const liftLerp = this.reducedMotion ? 1 : 1 - Math.exp(-dt * 12);
-    this.zoneRoots.forEach(({ obj, baseY }, zone) => {
+    this.zoneRoots.forEach((items, zone) => {
       if (zone === 'cat' || zone === 'dog') return;
       const lift = LIFT_AMOUNTS[zone];
       if (!lift) return;
       const active = this.hoveredZone === zone && this.activePointers.size === 0;
-      obj.position.y = THREE.MathUtils.lerp(obj.position.y, baseY + (active ? lift : 0), liftLerp);
+      for (const { obj, baseY } of items) {
+        obj.position.y = THREE.MathUtils.lerp(obj.position.y, baseY + (active ? lift : 0), liftLerp);
+      }
     });
 
     // Living pet animations (breathing + joyful hop/wiggle on click!)
