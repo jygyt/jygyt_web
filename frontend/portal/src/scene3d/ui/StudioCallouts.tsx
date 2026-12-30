@@ -28,12 +28,14 @@ export const StudioCallouts = forwardRef<StudioCalloutsHandle, StudioCalloutsPro
           const ax = c.anchorX.toFixed(2);
           const ay = c.anchorY.toFixed(2);
           const px = c.pillX.toFixed(2);
+          const offset = c.id === 'monitor' ? 0 : c.id === 'laptop' ? -31 : -36;
+          const origin = (c.pillX + offset * Math.min(innerWidth / 1672, innerHeight / 941)).toFixed(2);
           const py = c.pillY.toFixed(2);
           const pyBottom = (c.pillY + 14).toFixed(2);
 
           const line = lineRefs.current[i];
           if (line) {
-            line.setAttribute('x1', px);
+            line.setAttribute('x1', origin);
             line.setAttribute('y1', pyBottom);
             line.setAttribute('x2', ax);
             line.setAttribute('y2', ay);
@@ -70,8 +72,8 @@ export const StudioCallouts = forwardRef<StudioCalloutsHandle, StudioCalloutsPro
           <defs>
             <radialGradient id="studio-pin-glow" cx="50%" cy="50%" r="50%">
               <stop offset="0%" stopColor="#e5fad0" stopOpacity="1" />
-              <stop offset="45%" stopColor="#a7dc84" stopOpacity="0.85" />
-              <stop offset="100%" stopColor="#8ed46b" stopOpacity="0" />
+              <stop offset="45%" stopColor="#d6e574" stopOpacity="0.85" />
+              <stop offset="100%" stopColor="#cbdb64" stopOpacity="0" />
             </radialGradient>
           </defs>
           {STUDIO_CALLOUT_PINS.map((pin, idx) => (
@@ -85,7 +87,7 @@ export const StudioCallouts = forwardRef<StudioCalloutsHandle, StudioCalloutsPro
                 x2="-100"
                 y2="-100"
                 stroke={isNight ? 'rgba(255,248,232,0.58)' : 'rgba(255,255,255,0.88)'}
-                strokeWidth="1.5"
+                strokeWidth="2.2"
                 strokeLinecap="round"
               />
               <circle
@@ -94,7 +96,7 @@ export const StudioCallouts = forwardRef<StudioCalloutsHandle, StudioCalloutsPro
                 }}
                 cx="-100"
                 cy="-100"
-                r="13"
+                r="19"
                 fill="url(#studio-pin-glow)"
               />
               <circle
@@ -103,9 +105,9 @@ export const StudioCallouts = forwardRef<StudioCalloutsHandle, StudioCalloutsPro
                 }}
                 cx="-100"
                 cy="-100"
-                r="4.2"
-                fill="#e9fcdc"
-                stroke="#97cf74"
+                r="7"
+                fill="#f2ffae"
+                stroke="#ffffdf"
                 strokeWidth="1.2"
               />
             </g>
@@ -130,29 +132,20 @@ export const StudioCallouts = forwardRef<StudioCalloutsHandle, StudioCalloutsPro
             >
               <button
                 type="button"
+                title={pin.id === 'laptop' && softwareCount ? `共 ${softwareCount} 款软件` : undefined}
                 tabIndex={visible ? 0 : -1}
                 onClick={() => onSelect(pin.id)}
-                className={`pointer-events-auto inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold shadow-lg backdrop-blur-md transition-transform duration-150 hover:scale-105 sm:px-4 sm:py-2 sm:text-[13px] ${
+                disabled={!visible}
+                className={`${visible ? 'pointer-events-auto' : 'pointer-events-none'} inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1.5 text-xs font-medium shadow-lg backdrop-blur-md transition-transform duration-150 hover:scale-105 lg:gap-3 lg:px-[22px] lg:py-[9px] lg:text-[20px] lg:tracking-widest lg:[-webkit-text-stroke:0.52px] ${
                   isNight
                     ? 'border-white/20 bg-slate-900/82 text-amber-50 shadow-black/35 hover:bg-slate-800/95'
-                    : 'border-white/90 bg-white/92 text-[#3f372e] shadow-[#8b5b3e]/15 hover:bg-white'
+                    : 'border-white/90 bg-[#fff6ee]/90 text-[#2c1e16] shadow-[#8b5b3e]/15 hover:bg-white'
                 }`}
               >
                 <Icon
-                  className={`size-3.5 shrink-0 sm:size-4 ${isNight ? 'text-emerald-300' : 'text-[#5b6643]'}`}
+                  className={`size-3.5 shrink-0 lg:size-[26px] ${isNight ? 'text-emerald-300' : 'text-[#31251b]'}`}
                 />
                 <span className="whitespace-nowrap">{pin.label}</span>
-                {pin.id === 'laptop' && softwareCount > 0 && (
-                  <span
-                    className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold tabular-nums leading-none ${
-                      isNight
-                        ? 'bg-emerald-500/25 text-emerald-200'
-                        : 'bg-[#67724d]/15 text-[#4f5939]'
-                    }`}
-                  >
-                    {softwareCount}
-                  </span>
-                )}
               </button>
             </div>
           );

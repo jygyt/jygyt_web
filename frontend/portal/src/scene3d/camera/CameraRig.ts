@@ -1,15 +1,16 @@
 import * as THREE from 'three';
 import { STUDIO_ZONES, type StudioZone } from '../types';
 
-// Exact 1:1 camera matching Blender 50mm lens on 16:9 (vertical FOV ~23deg, location (4.20, 4.45, 9.45))
-const DEFAULT_AZIMUTH = 0.415;
-const DEFAULT_ELEVATION = 0.305;
-const DEFAULT_TARGET = new THREE.Vector3(0.02, 1.18, -0.08);
-const DEFAULT_ZOOM = 1.0;
-const BASE_DISTANCE = 10.9;
+// Match Blender's orthographic camera. One world unit spans 208.57 px at 1672 × 941.
+const DEFAULT_AZIMUTH = Math.atan2(115, 174);
+const DEFAULT_ELEVATION = Math.asin(0.235);
+const DEFAULT_TARGET = new THREE.Vector3(11 / 174, 1.255, 0);
+const DEFAULT_ZOOM = 1;
+const BASE_DISTANCE = 11;
+const PIXELS_PER_UNIT = Math.hypot(174, 115);
 
 export class CameraRig {
-  readonly camera: THREE.PerspectiveCamera;
+  readonly camera: THREE.OrthographicCamera;
 
   private targetAzimuth = DEFAULT_AZIMUTH;
   private currentAzimuth = DEFAULT_AZIMUTH;
@@ -29,14 +30,13 @@ export class CameraRig {
   private viewportHeight = 1;
 
   constructor() {
-    this.camera = new THREE.PerspectiveCamera(23, 16 / 9, 0.25, 60);
+    this.camera = new THREE.OrthographicCamera(-4, 4, 2.25, -2.25, 0.25, 60);
     this.applyCameraTransform();
   }
 
   resize(width: number, height: number) {
     this.viewportWidth = Math.max(1, width);
     this.viewportHeight = Math.max(1, height);
-    this.camera.aspect = this.viewportWidth / this.viewportHeight;
     this.applyCameraTransform();
   }
 
@@ -92,6 +92,7 @@ export class CameraRig {
   focusZone(zone: StudioZone | null) {
     this.focusedZone = zone;
     if (!zone) {
+      this.targetAzimuth = DEFAULT_AZIMUTH;
       this.targetLookAt.copy(DEFAULT_TARGET);
       this.targetElevation = DEFAULT_ELEVATION;
       this.targetZoom = DEFAULT_ZOOM;
@@ -129,8 +130,13 @@ export class CameraRig {
 
   private applyCameraTransform() {
     const aspect = this.viewportWidth / this.viewportHeight;
-    const portraitScale = aspect < 1.25 ? 1.28 / Math.max(0.46, aspect) : 1.0;
-    const dist = (BASE_DISTANCE * portraitScale) / this.currentZoom;
+    const height = Math.max(941, Math.min(1672, 1350 + 210 * aspect) / aspect);
+    const half = height / (2 * PIXELS_PER_UNIT * this.currentZoom);
+    this.camera.top = half;
+    this.camera.bottom = -half;
+    this.camera.left = -half * aspect;
+    this.camera.right = half * aspect;
+    const dist = BASE_DISTANCE;
 
     const horiz = dist * Math.cos(this.currentElevation);
     const vert = dist * Math.sin(this.currentElevation);

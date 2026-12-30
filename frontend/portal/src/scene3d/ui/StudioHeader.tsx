@@ -12,7 +12,6 @@ import {
   Sun,
   Sunset,
   Volume2,
-  VolumeX,
 } from 'lucide-react';
 import type { PanelZone, TimeMode, TimePhase, WeatherKind } from '../types';
 
@@ -65,19 +64,19 @@ export function StudioHeader({
 
   const circleBtn = isNight
     ? 'border-white/15 bg-slate-900/65 text-slate-100 hover:bg-slate-800/85'
-    : 'border-white/75 bg-white/72 text-[#473c32] hover:bg-white/95';
+    : 'border-white/75 bg-[#fff8f2]/60 text-[#473c32] hover:bg-white/95';
 
   return (
-    <header className="pointer-events-none fixed inset-x-0 top-0 z-20 flex items-center justify-between gap-3 px-4 py-4 sm:px-8 sm:py-6">
+    <header className="pointer-events-none fixed inset-x-0 top-0 z-20 flex items-center justify-between gap-3 px-4 py-4 sm:pl-12 sm:pr-9 sm:py-6">
       {/* Editorial minimalist brand lockup matching reference mockup */}
       <div
-        className={`pointer-events-auto flex min-w-0 items-center gap-2.5 ${
+        className={`pointer-events-auto flex min-w-0 items-center gap-2.5 sm:gap-4 ${
           isNight ? 'text-amber-50' : 'text-[#3c342b]'
         }`}
       >
         <svg
           viewBox="0 0 28 28"
-          className={`size-7 shrink-0 ${isNight ? 'text-amber-200' : 'text-[#67724d]'}`}
+          className={`size-7 shrink-0 sm:size-[50px] ${isNight ? 'text-amber-200' : 'text-[#67724d]'}`}
           fill="none"
           stroke="currentColor"
           strokeWidth="1.9"
@@ -85,15 +84,14 @@ export function StudioHeader({
           strokeLinecap="round"
           aria-hidden="true"
         >
-          <path d="M14 3.2 23.2 8.5v11L14 24.8 4.8 19.5v-11L14 3.2Z" />
-          <path d="M4.8 8.5 14 13.8l9.2-5.3" />
-          <path d="M14 13.8v11" />
+          <path d="M14 1.5 25.5 8 14 14.6 14 27 2.5 20.5 2.5 9.1 Z" />
+          <path d="M2.5 9.1 14 14.6M25.5 8v4.1L19 16" />
         </svg>
-        <h1 className="truncate text-base font-bold tracking-[0.14em] sm:text-lg">{title}</h1>
+        <h1 className="truncate text-base font-bold tracking-[0.14em] sm:text-[25px] sm:font-semibold sm:-translate-y-[3px]">{title}</h1>
       </div>
 
       {/* Minimalist top-right chrome: [2D | 3D] + Audio + Settings Gear */}
-      <div ref={menuRef} className="pointer-events-auto relative flex items-center gap-2">
+      <div ref={menuRef} className="pointer-events-auto relative flex items-center gap-2 sm:gap-5 sm:-translate-y-[2px]">
         {isFocused && (
           <button
             type="button"
@@ -110,16 +108,16 @@ export function StudioHeader({
         <div
           role="group"
           aria-label="显示模式切换"
-          className={`flex items-center rounded-full border p-1 text-xs font-semibold shadow-xs backdrop-blur-md ${
+          className={`flex items-center rounded-full border p-1 text-xs sm:text-lg font-medium shadow-xs backdrop-blur-md ${
             isNight
               ? 'border-white/15 bg-slate-900/75 text-slate-200'
-              : 'border-white/80 bg-white/78 text-[#4e4236]'
+              : 'border-white/80 bg-[#fff8f2]/65 text-[#4e4236]'
           }`}
         >
           <button
             type="button"
             onClick={onSwitchTo2D}
-            className={`cursor-pointer rounded-full px-3 py-1 transition-colors sm:px-3.5 ${
+            className={`cursor-pointer rounded-full px-3 py-1 transition-colors sm:px-[16px] ${
               isNight ? 'hover:bg-white/10' : 'hover:bg-black/5'
             }`}
           >
@@ -127,7 +125,7 @@ export function StudioHeader({
           </button>
           <span
             aria-current="page"
-            className="rounded-full bg-[#67724d] px-3 py-1 text-white shadow-xs sm:px-3.5"
+            className="rounded-full bg-[#67724d] px-3 py-1 text-white shadow-xs sm:px-[20px]"
           >
             3D
           </span>
@@ -136,10 +134,11 @@ export function StudioHeader({
         {audioAllowed && (
           <button
             type="button"
+            aria-pressed={audioPlaying}
             onClick={onToggleAudio}
             title={audioPlaying ? '关闭环境音效' : '开启治愈环境音效'}
             aria-label={audioPlaying ? '关闭环境音效' : '开启治愈环境音效'}
-            className={`inline-flex size-9 cursor-pointer items-center justify-center rounded-full border shadow-xs backdrop-blur-md transition-colors ${
+            className={`inline-flex size-9 sm:h-[46px] sm:w-12 cursor-pointer items-center justify-center rounded-full border shadow-xs backdrop-blur-md transition-colors ${
               audioPlaying
                 ? isNight
                   ? 'border-emerald-400/50 bg-emerald-500/25 text-emerald-200'
@@ -147,7 +146,7 @@ export function StudioHeader({
                 : circleBtn
             }`}
           >
-            {audioPlaying ? <Volume2 className="size-4" /> : <VolumeX className="size-4" />}
+            <Volume2 className="size-4 sm:size-6" />
           </button>
         )}
 
@@ -157,7 +156,7 @@ export function StudioHeader({
           title="氛围与工作室设置"
           aria-label="打开氛围与工作室设置"
           aria-expanded={menuOpen}
-          className={`inline-flex size-9 cursor-pointer items-center justify-center rounded-full border shadow-xs backdrop-blur-md transition-colors ${
+          className={`inline-flex size-9 sm:h-[46px] sm:w-12 cursor-pointer items-center justify-center rounded-full border shadow-xs backdrop-blur-md transition-colors ${
             menuOpen
               ? isNight
                 ? 'border-white/30 bg-slate-800 text-white'
@@ -165,7 +164,7 @@ export function StudioHeader({
               : circleBtn
           }`}
         >
-          <Settings className="size-4" />
+          <Settings className="size-4 sm:size-6" />
         </button>
 
         {/* Compact Settings / Atmosphere Popover */}
@@ -173,7 +172,7 @@ export function StudioHeader({
           <div
             role="dialog"
             aria-label="工作室氛围与快捷设置"
-            className={`absolute right-0 top-12 w-72 rounded-3xl border p-4 shadow-2xl backdrop-blur-xl ${
+            className={`absolute right-0 top-14 w-72 rounded-3xl border p-4 shadow-2xl backdrop-blur-xl ${
               isNight
                 ? 'border-white/15 bg-slate-900/92 text-slate-100'
                 : 'border-white/85 bg-[#fffaf3]/96 text-[#44392e]'
@@ -196,6 +195,7 @@ export function StudioHeader({
                       <button
                         key={id}
                         type="button"
+                        aria-pressed={active}
                         onClick={() => onSelectTimeMode(id)}
                         className={`flex cursor-pointer flex-col items-center gap-1 rounded-xl py-1.5 text-[11px] font-medium transition-colors ${
                           active
@@ -228,6 +228,7 @@ export function StudioHeader({
                       <button
                         key={id}
                         type="button"
+                        aria-pressed={active}
                         onClick={() => onSelectWeather(id)}
                         className={`flex cursor-pointer items-center justify-center gap-1 rounded-xl py-1.5 text-[11px] font-medium transition-colors ${
                           active

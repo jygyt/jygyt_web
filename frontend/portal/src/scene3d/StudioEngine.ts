@@ -1,5 +1,8 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { StudioLight } from './studioLight';
+import { StudioWeather } from './StudioWeather';
+import { createFibers } from './fibers';
 import { StudioAudio } from './audio';
 import { CameraRig } from './camera/CameraRig';
 import {
@@ -59,13 +62,13 @@ const LIFT_AMOUNTS: Partial<Record<StudioZone, { y: number; z: number }>> = {
 const PHASE_ROOM_TINTS: Record<TimePhase, THREE.Color> = {
   day: new THREE.Color(0xffffff),
   sunset: new THREE.Color(0xffd2b3),
-  night: new THREE.Color(0x526085),
+  night: new THREE.Color(0x7481a1),
 };
 
 const PHASE_WINDOW_TINTS: Record<TimePhase, THREE.Color> = {
   day: new THREE.Color(0xffffff),
   sunset: new THREE.Color(0xffa675),
-  night: new THREE.Color(0x162442),
+  night: new THREE.Color(0x344c73),
 };
 
 function detectQualityTier(): QualityTier {
@@ -94,6 +97,10 @@ export class StudioEngine {
   private readonly loadAbort = new AbortController();
 
   private readonly portfolioTex: THREE.CanvasTexture;
+  private readonly sun: StudioLight;
+  private readonly weather: StudioWeather;
+  private readonly roomTint = new THREE.Color();
+  private readonly modelTextures = new Set<THREE.Texture>();
   private readonly codeTex: THREE.CanvasTexture;
   private readonly warmGlowTex: THREE.CanvasTexture;
   private readonly ownedGeos: THREE.BufferGeometry[] = [];
@@ -108,16 +115,13 @@ export class StudioEngine {
   private readonly steamPuffs: Array<{ mesh: THREE.Mesh; baseX: number; baseY: number; baseZ: number; phase: number }> = [];
   private readonly speakerWaves: THREE.Mesh[] = [];
   private readonly starMeshes: THREE.Mesh[] = [];
-  private readonly rainGroup = new THREE.Group();
-  private readonly rainDrops: Array<{ mesh: THREE.Mesh; speed: number }> = [];
-  private readonly snowGroup = new THREE.Group();
-  private readonly snowFlakes: Array<{ mesh: THREE.Mesh; speed: number; drift: number; phase: number }> = [];
   private readonly petHearts: Array<{ mesh: THREE.Mesh; ox: number; oy: number; oz: number; delay: number }> = [];
 
   private catObj: THREE.Object3D | null = null;
   private dogObj: THREE.Object3D | null = null;
   private catBaseY = 0;
-  private dogBaseY = 0;
+  private dogHead: THREE.Object3D | null = null;
+  private dogTail: THREE.Object3D | null = null;
   private catPetTimer = 0;
   private dogPetTimer = 0;
   private heartOrigin = new THREE.Vector3(0, 0, 0);
@@ -131,9 +135,8 @@ export class StudioEngine {
 
   private timeMode: TimeMode = 'auto';
   private activePhase: TimePhase = resolveTimePhase('auto');
-  private weather: WeatherKind = 'clear';
   private audioPlaying = false;
-  private petsVisible = true;
+  private catVisible = true;
   private phaseCheckTimer = 0;
   private hoveredZone: StudioZone | null = null;
   private hoveredMoverKey: string | null = null;
@@ -176,6 +179,8 @@ export class StudioEngine {
 
     this.scene = new THREE.Scene();
     this.rig = new CameraRig();
+    this.weather = new StudioWeather(this.scene, this.quality === 'low', this.reducedMotion);
+    this.sun = new StudioLight(this.quality === 'low');
     this.audio = new StudioAudio();
 
     this.portfolioTex = createPortfolioMonitorTexture(initialData);
@@ -217,14 +222,58 @@ export class StudioEngine {
     }
   }
 
+  // Anchor the contact shadow and light through the blinds to the floor.
+  // The footprint follows the walnut base during rotation and zoom.
+  private addFloorShadow() {
+    const material = this.trackMat(new THREE.ShaderMaterial({
+      uniforms: { sunlight: this.sun.strength },
+      transparent: true,
+      depthWrite: false,
+      vertexShader: `
+        varying vec2 floorPosition;
+        void main() {
+          floorPosition = vec2(position.x, -position.y);
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        varying vec2 floorPosition;
+        uniform float sunlight;
+        float edgeDistance(vec2 p) {
+          return length(max(abs(p) - vec2(2.45, 1.98), vec2(0.0)));
+        }
+        void main() {
+          vec2 p = floorPosition;
+          float contact = edgeDistance(p);
+          float castDistance = edgeDistance(p - vec2(0.27, 0.0));
+          float shade = 0.34 * exp(-18.0 * contact) + 0.29 * exp(-2.8 * castDistance);
+          float window = smoothstep(1.96, 2.4, p.y) * (1.0 - smoothstep(2.5, 3.6, p.y));
+          float slats = smoothstep(-0.45, 0.92, cos(19.0 * (p.y - p.x * 0.55)));
+          float left = window * slats * exp(-9.0 * pow(abs(p.x + 1.36), 2.0));
+          vec2 offset = p - vec2(3.14, 0.55);
+          float right = exp(-13.0 * offset.x * offset.x - 24.0 * offset.y * offset.y);
+          float light = (left * 0.46 + right * slats * 0.52) * sunlight;
+          float alpha = shade * (1.0 - light) + light;
+          vec3 tint = mix(vec3(0.15, 0.045, 0.022), vec3(0.34, 0.135, 0.06), sunlight);
+          gl_FragColor = vec4(mix(tint, vec3(1.0, 0.94, 0.73), light / max(0.0001, alpha)), alpha);
+        }
+      `,
+    }));
+    const plane = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(10, 9)), material);
+    plane.rotation.x = -Math.PI / 2;
+    plane.position.set(0.04, -0.188, -0.02);
+    plane.renderOrder = -1;
+    this.scene.add(plane);
+  }
+
   private buildDynamicFxLayers() {
     const isLow = this.quality === 'low';
 
     // Warm additive glow halos for mushroom lamp, PC amber interior, and `</>` bookshelf cube
     const haloSpecs: Array<[number, number, number, number]> = [
-      [0.78, 1.24, -1.24, 0.78], // Mushroom glass lamp dome
-      [-1.34, 0.30, -0.82, 0.62], // PC tower amber glass
-      [1.86, 1.25, -1.32, 0.65], // Glowing `</>` bookshelf cube
+      [0.84, 1.28, -0.89, 0.81], // Mushroom glass lamp dome
+      [-1.89, 0.30, -0.045, 0.62], // PC tower amber glass
+      [1.90, 1.25, -1.54, 0.65], // Glowing `</>` bookshelf cube
     ];
     for (const [x, y, z, s] of haloSpecs) {
       const mat = this.trackMat(
@@ -243,7 +292,7 @@ export class StudioEngine {
       this.glowHalos.push(sp);
     }
 
-    // Gentle rising coffee steam above ceramic mug ([0.52, 0.99, -0.97])
+    // Gentle rising coffee steam above ceramic mug ([0.58, 1.04, -0.7])
     const puffGeo = this.trackGeo(new THREE.SphereGeometry(0.5, 12, 10));
     const puffCount = isLow ? 3 : 5;
     for (let i = 0; i < puffCount; i++) {
@@ -256,12 +305,12 @@ export class StudioEngine {
         }),
       );
       const mesh = new THREE.Mesh(puffGeo, mat);
-      mesh.position.set(0.52, 1.02 + i * 0.07, -0.97);
+      mesh.position.set(0.58, 1.04 + i * 0.07, -0.7);
       this.scene.add(mesh);
-      this.steamPuffs.push({ mesh, baseX: 0.52, baseY: 1.0, baseZ: -0.97, phase: i * 1.25 });
+      this.steamPuffs.push({ mesh, baseX: 0.58, baseY: 1.04, baseZ: -0.7, phase: i * 1.25 });
     }
 
-    // Subtle floating sound rings above headphones ([-1.46, 1.28, -1.12]) when audio is enabled
+    // Subtle floating sound rings above headphones ([-1.92, 1.28, -0.34]) when audio is enabled
     const ringGeo = this.trackGeo(new THREE.TorusGeometry(0.11, 0.008, 8, 24));
     for (let i = 0; i < 2; i++) {
       const mat = this.trackMat(
@@ -274,12 +323,12 @@ export class StudioEngine {
       );
       const ring = new THREE.Mesh(ringGeo, mat);
       ring.rotation.x = Math.PI / 2;
-      ring.position.set(-1.46, 1.3 + i * 0.1, -1.12);
+      ring.position.set(-1.92, 1.3 + i * 0.1, -0.34);
       this.scene.add(ring);
       this.speakerWaves.push(ring);
     }
 
-    // Night twinkling stars inside the left window cutout (x = -2.42, y ∈ [0.85, 1.55], z ∈ [-1.15, +1.15])
+    // Night twinkling stars inside the left window cutout (x = -2.24, y ∈ [0.85, 1.55], z ∈ [-1.15, +1.15])
     const starGeo = this.trackGeo(new THREE.SphereGeometry(0.022, 8, 8));
     const starCoords: Array<[number, number]> = [
       [1.36, -0.82],
@@ -296,49 +345,13 @@ export class StudioEngine {
         new THREE.MeshBasicMaterial({ color: 0xfff8dc, transparent: true, opacity: 0.9 }),
       );
       const star = new THREE.Mesh(starGeo, mat);
-      star.position.set(-2.42, sy, sz);
+      star.position.set(-2.24, sy, sz);
       star.visible = false;
       this.scene.add(star);
       this.starMeshes.push(star);
     }
 
-    // Window rain streaks
-    this.rainGroup.visible = false;
-    this.scene.add(this.rainGroup);
-    const rainGeo = this.trackGeo(new THREE.BoxGeometry(0.01, 0.14, 0.01));
-    const rainMat = this.trackMat(
-      new THREE.MeshBasicMaterial({ color: 0xcfeaff, transparent: true, opacity: 0.75 }),
-    );
-    const rainCount = isLow ? 18 : 34;
-    for (let i = 0; i < rainCount; i++) {
-      const drop = new THREE.Mesh(rainGeo, rainMat);
-      drop.position.set(-2.36, 0.78 + ((i * 0.29) % 1.6), -1.12 + ((i * 0.37) % 2.24));
-      drop.rotation.x = 0.15;
-      this.rainGroup.add(drop);
-      this.rainDrops.push({ mesh: drop, speed: 2.1 + (i % 5) * 0.3 });
-    }
-
-    // Window snowflakes
-    this.snowGroup.visible = false;
-    this.scene.add(this.snowGroup);
-    const snowGeo = this.trackGeo(new THREE.SphereGeometry(0.02, 8, 8));
-    const snowMat = this.trackMat(
-      new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.92 }),
-    );
-    const snowCount = isLow ? 20 : 38;
-    for (let i = 0; i < snowCount; i++) {
-      const flake = new THREE.Mesh(snowGeo, snowMat);
-      flake.position.set(-2.36, 0.78 + ((i * 0.31) % 1.6), -1.12 + ((i * 0.27) % 2.24));
-      this.snowGroup.add(flake);
-      this.snowFlakes.push({
-        mesh: flake,
-        speed: 0.42 + (i % 4) * 0.12,
-        drift: 0.14 + (i % 3) * 0.05,
-        phase: i * 0.85,
-      });
-    }
-
-    // Floating warm heart/sparkle beads when petting Cat or 旺财
+    // Floating hearts when petting the cat or dog
     const heartGeo = this.trackGeo(new THREE.SphereGeometry(0.036, 12, 10));
     for (let i = 0; i < 3; i++) {
       const mat = this.trackMat(
@@ -365,16 +378,19 @@ export class StudioEngine {
   private async loadBakedStudioGlb() {
     try {
       const loader = new GLTFLoader();
-      const gltf = await loader.loadAsync('/models/studio.glb', (evt) => {
-        if (evt.total > 0) {
-          this.callbacks.onLoadProgress?.(Math.min(1, evt.loaded / evt.total));
+      const gltf = await loader.loadAsync('/models/studio.glb?v=puppy-1', (evt) => {
+        if (!this.disposed && evt.total > 0) {
+          this.callbacks.onLoadProgress?.(Math.min(0.96, evt.loaded / evt.total));
         }
       });
       if (this.disposed || this.loadAbort.signal.aborted) return;
 
       const root = gltf.scene;
+      this.sun.capture(this.renderer, root);
       this.scene.add(root);
+      this.addFloorShadow();
 
+      const textiles: THREE.Mesh[] = [];
       const seenTintMats = new Set<THREE.Material>();
 
       root.traverse((obj) => {
@@ -382,43 +398,37 @@ export class StudioEngine {
         const mesh = obj as THREE.Mesh;
         const name = mesh.name || '';
 
-        // 1. Bind live dynamic CanvasTextures onto each monitor screen & pair with its own left/right chassis!
-        if (name === 'zone_monitor_left_screen') {
-          const mat = this.trackMat(
-            new THREE.MeshBasicMaterial({ map: this.portfolioTex, toneMapped: false }),
-          );
-          mesh.material = mat;
-          mesh.userData.zone = 'monitor';
-          this.interactiveMeshes.push(mesh);
-          this.addMoverItem('zone_monitor_left', 'monitor', mesh);
-          return;
-        }
-        if (name === 'zone_monitor_right_screen') {
-          const mat = this.trackMat(
-            new THREE.MeshBasicMaterial({ map: this.codeTex, toneMapped: false }),
-          );
-          mesh.material = mat;
-          mesh.userData.zone = 'monitor';
-          this.interactiveMeshes.push(mesh);
-          this.addMoverItem('zone_monitor_right', 'monitor', mesh);
-          return;
-        }
-
         // Convert baked glTF materials cleanly to MeshBasicMaterial so Cycles sRGB colors render 1:1
         const srcMat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
-        const srcMap = (srcMat as THREE.MeshStandardMaterial | THREE.MeshBasicMaterial | undefined)?.map ?? null;
+        // Blender may export a baked texture as emission or as an unlit base color.
+        const baked = srcMat as THREE.MeshStandardMaterial;
+        const srcMap = baked.map ?? baked.emissiveMap ?? null;
         if (srcMap) {
           srcMap.colorSpace = THREE.SRGBColorSpace;
           srcMap.anisotropy = 8;
+        }
+
+        this.ownedGeos.push(mesh.geometry);
+        if (srcMap) this.modelTextures.add(srcMap);
+        if (srcMap && (name === 'zone_monitor_left_screen' || name === 'zone_monitor_right_screen')) {
+          const left = name === 'zone_monitor_left_screen';
+          const live = left ? this.portfolioTex : this.codeTex;
+          const material = this.trackMat(new THREE.MeshBasicMaterial({
+            map: live, toneMapped: false,
+          }));
+          mesh.material = material;
+          mesh.userData.zone = 'monitor';
+          this.interactiveMeshes.push(mesh);
+          this.addMoverItem(left ? 'zone_monitor_left' : 'zone_monitor_right', 'monitor', mesh);
+          return;
         }
 
         const isGlow =
           name === 'Glow_Lamp' ||
           name === 'Glow_PC' ||
           name === 'zone_phone' ||
-          srcMat?.name === 'Mat_Baked_Glow';
-        const isWindowBg =
-          name === 'zone_window_backdrop' || srcMat?.name === 'Mat_Window_Foliage';
+          srcMat?.name === 'Mat_Lights';
+        const isWindowBg = name === 'zone_window_backdrop';
 
         if (isWindowBg) {
           const m = this.trackMat(
@@ -426,21 +436,28 @@ export class StudioEngine {
           );
           mesh.material = m;
           this.windowBackdropMat = m;
+          this.weather.bindWindow(m);
         } else if (isGlow) {
-          const m = this.trackMat(new THREE.MeshBasicMaterial({ map: srcMap, toneMapped: false }));
+          const m = this.trackMat(new THREE.MeshBasicMaterial({ map: srcMap, side: THREE.DoubleSide, toneMapped: false }));
           mesh.material = m;
         } else if (srcMat) {
           // Reuse one MeshBasicMaterial per original baked atlas material for fast batching & Day/Sunset/Night tinting
           let basic = (srcMat.userData as { _bakedBasic?: THREE.MeshBasicMaterial })._bakedBasic;
           if (!basic) {
-            basic = this.trackMat(new THREE.MeshBasicMaterial({ map: srcMap, toneMapped: false }));
+            basic = this.trackMat(new THREE.MeshBasicMaterial({ map: srcMap, side: THREE.DoubleSide, toneMapped: false }));
             (srcMat.userData as { _bakedBasic?: THREE.MeshBasicMaterial })._bakedBasic = basic;
           }
           mesh.material = basic;
           if (!seenTintMats.has(basic)) {
+            this.sun.bind(basic);
             seenTintMats.add(basic);
             this.roomTintMats.push(basic);
           }
+        }
+
+        if (name === 'zone_cat' || name === 'Shag_Rug' ||
+            name === 'zone_dog' || name === 'zone_dog_head' || name === 'zone_dog_tail') {
+          textiles.push(mesh);
         }
 
         // 2. Wire interactive hit-testing zones & per-item hover movers (each book/box/monitor moves independently!)
@@ -460,28 +477,48 @@ export class StudioEngine {
             if (zone === 'cat' && name === 'zone_cat') {
               this.catObj = mesh;
               this.catBaseY = mesh.position.y;
-              mesh.visible = this.petsVisible;
+              mesh.visible = this.catVisible;
             }
             if (zone === 'dog' && name === 'zone_dog') {
               this.dogObj = mesh;
-              this.dogBaseY = mesh.position.y;
-              mesh.visible = this.petsVisible;
             }
             break;
           }
         }
       });
 
+      // The lightmap export keeps four independent pivots. Reparent only
+      // after traversal, preserving their world transforms and hit targets.
+      if (this.dogObj) {
+        this.dogHead = root.getObjectByName('zone_dog_head') ?? null;
+        this.dogTail = root.getObjectByName('zone_dog_tail') ?? null;
+        const face = root.getObjectByName('zone_dog_face');
+        if (this.dogHead) {
+          this.dogObj.attach(this.dogHead);
+          if (face) this.dogHead.attach(face);
+        }
+        if (this.dogTail) this.dogObj.attach(this.dogTail);
+      }
+
+      for (const surface of textiles) {
+        const fibers = createFibers(surface, this.quality === 'low');
+        this.trackGeo(fibers.geometry);
+        this.roomTintMats.push(this.trackMat(fibers.material));
+        this.sun.bind(fibers.material);
+        surface.add(fibers);
+      }
       this.applyPhaseImmediate(this.activePhase);
       this.callbacks.onLoadProgress?.(1);
       this.emitCallouts(true);
       this.renderer.render(this.scene, this.rig.camera);
     } catch {
-      // If studio.glb fails to load, keep rendering safely without throwing
+      if (!this.disposed) this.callbacks.onLoadError?.();
     }
   }
 
   private applyPhaseImmediate(phase: TimePhase) {
+    this.sun.strength.value = phase === 'night' ? 0 : phase === 'sunset' ? .78 : 1;
+    this.sun.lamp.value = phase === 'night' ? 1 : phase === 'sunset' ? .38 : 0;
     const roomTint = PHASE_ROOM_TINTS[phase];
     for (const m of this.roomTintMats) {
       m.color.copy(roomTint);
@@ -489,11 +526,7 @@ export class StudioEngine {
     if (this.windowBackdropMat) {
       this.windowBackdropMat.color.copy(PHASE_WINDOW_TINTS[phase]);
     }
-    const showStars = phase === 'night';
-    for (const st of this.starMeshes) {
-      st.visible = showStars;
-    }
-    const haloOp = phase === 'night' ? 0.62 : phase === 'sunset' ? 0.42 : 0.24;
+    const haloOp = phase === 'night' ? 0.62 : phase === 'sunset' ? 0.32 : 0.045;
     for (const sp of this.glowHalos) {
       sp.material.opacity = haloOp;
     }
@@ -508,17 +541,12 @@ export class StudioEngine {
     const nextPhase = resolveTimePhase(mode);
     if (nextPhase !== this.activePhase) {
       this.activePhase = nextPhase;
-      for (const st of this.starMeshes) {
-        st.visible = nextPhase === 'night';
-      }
       this.callbacks.onPhaseChange?.(nextPhase);
     }
   }
 
   setWeather(weather: WeatherKind) {
-    this.weather = weather;
-    this.rainGroup.visible = weather === 'rain';
-    this.snowGroup.visible = weather === 'snow';
+    this.weather.setWeather(weather);
     this.audio.setWeather(weather);
   }
 
@@ -534,21 +562,22 @@ export class StudioEngine {
   }
 
   setCatVisible(visible: boolean) {
-    this.petsVisible = visible;
+    this.catVisible = visible;
     if (this.catObj) this.catObj.visible = visible;
-    if (this.dogObj) this.dogObj.visible = visible;
   }
 
   petCat() {
     this.catPetTimer = 1.8;
-    this.heartOrigin.set(-0.28, 0.16, 0.82);
+    this.heartOrigin.set(1.16, 0.32, 0.46);
     this.heartTimer = 1.6;
     this.audio.playPurr();
   }
 
   petDog() {
+    if (!this.dogObj) return;
     this.dogPetTimer = 1.8;
-    this.heartOrigin.set(0.52, 0.28, 0.82);
+    (this.dogHead ?? this.dogObj).getWorldPosition(this.heartOrigin);
+    this.heartOrigin.y += .19;
     this.heartTimer = 1.6;
     this.audio.playPuppyChime();
   }
@@ -575,6 +604,7 @@ export class StudioEngine {
     const h = Math.max(1, this.canvas.clientHeight);
     this.renderer.setSize(w, h, false);
     this.rig.resize(w, h);
+    this.weather.resize(w, h);
     this.emitCallouts(true);
     this.renderer.render(this.scene, this.rig.camera);
   }
@@ -585,17 +615,23 @@ export class StudioEngine {
     const h = this.canvas.clientHeight;
     if (w <= 0 || h <= 0) return;
 
-    const compactScale = w < 640 ? 0.62 : 1;
+    const compactScale = Math.min(w / 1672, h / 941);
     const projected: ProjectedCallout[] = [];
     let hash = '';
 
-    for (const pin of STUDIO_CALLOUT_PINS) {
+    for (const [index, pin] of STUDIO_CALLOUT_PINS.entries()) {
       this.tempVec.set(pin.anchor3d[0], pin.anchor3d[1], pin.anchor3d[2]);
       this.tempVec.project(this.rig.camera);
       const ax = (this.tempVec.x * 0.5 + 0.5) * w;
       const ay = (-this.tempVec.y * 0.5 + 0.5) * h;
-      const px = THREE.MathUtils.clamp(ax + pin.offsetPx[0] * compactScale, 76, w - 76);
-      const py = THREE.MathUtils.clamp(ay + pin.offsetPx[1] * compactScale, 82, h - 110);
+      // Distribute the three labels above the model on narrow touch screens.
+      const margin = w >= 1024 ? 92 : 60;
+      const px = w < 590
+        ? (index + 0.5) * w / 3
+        : THREE.MathUtils.clamp(ax + pin.offsetPx[0] * compactScale, margin, w - margin);
+      const py = w < 590
+        ? Math.max(96, h / 2 - w * 0.36 - (index === 1 ? 40 : 0))
+        : THREE.MathUtils.clamp(ay + pin.offsetPx[1] * compactScale, 92, h - 110);
       projected.push({
         id: pin.id,
         label: pin.label,
@@ -824,24 +860,35 @@ export class StudioEngine {
         const resolved = resolveTimePhase('auto');
         if (resolved !== this.activePhase) {
           this.activePhase = resolved;
-          for (const st of this.starMeshes) {
-            st.visible = resolved === 'night';
-          }
           this.callbacks.onPhaseChange?.(resolved);
         }
       }
     }
 
     // Smooth Day / Sunset / Night color grading on baked Cycles room & window
-    const tintLerp = Math.min(1, dt * 3.5);
-    const targetRoomTint = PHASE_ROOM_TINTS[this.activePhase];
-    for (const m of this.roomTintMats) {
-      m.color.lerp(targetRoomTint, tintLerp);
-    }
+    this.weather.update(dt, this.activePhase);
+    const { rain, snow } = this.weather;
+    const clear = Math.max(0, 1 - rain - snow);
+    const tintLerp = this.reducedMotion ? 1 : 1 - Math.exp(-dt * 4);
+    const night = this.activePhase === 'night';
+    const sunPower = night ? 0 : clear * (this.activePhase === 'sunset' ? .78 : 1);
+    this.sun.strength.value = THREE.MathUtils.lerp(this.sun.strength.value, sunPower, tintLerp);
+    const lamplight = night ? 1 : (this.activePhase === 'sunset' ? .38 : 0) + .38 * rain + .23 * snow;
+    this.sun.lamp.value = THREE.MathUtils.lerp(this.sun.lamp.value, lamplight, tintLerp);
+    const tint = this.roomTint.setRGB(1 - .43 * rain - .19 * snow, 1 - .24 * rain, 1 + .18 * rain + .30 * snow);
+    tint.multiply(PHASE_ROOM_TINTS[this.activePhase]);
+    for (const material of this.roomTintMats) material.color.lerp(tint, tintLerp);
     if (this.windowBackdropMat) {
       this.windowBackdropMat.color.lerp(PHASE_WINDOW_TINTS[this.activePhase], tintLerp);
     }
-    const targetHalo = this.activePhase === 'night' ? 0.62 : this.activePhase === 'sunset' ? 0.42 : 0.24;
+    this.starMeshes.forEach((star, i) => {
+      star.visible = night && clear > .01;
+      if (star.visible) {
+        const flicker = this.reducedMotion ? 0 : Math.sin(this.elapsed * 2.5 + i * 1.7) * .36;
+        (star.material as THREE.MeshBasicMaterial).opacity = clear * (.6 + flicker);
+      }
+    });
+    const targetHalo = night ? .62 : (this.activePhase === 'sunset' ? .32 : .06) + .24 * rain + .16 * snow;
     const pulse = this.reducedMotion ? 0 : Math.sin(this.elapsed * 2.1) * 0.04;
     for (const sp of this.glowHalos) {
       sp.material.opacity = THREE.MathUtils.lerp(sp.material.opacity, targetHalo + pulse, tintLerp);
@@ -857,7 +904,7 @@ export class StudioEngine {
       }
     });
 
-    // Living pet animations (breathing + joyful hop/wiggle on click!)
+    // Keep the paws planted while the head and tail react to petting.
     if (this.catPetTimer > 0) this.catPetTimer = Math.max(0, this.catPetTimer - dt);
     if (this.dogPetTimer > 0) this.dogPetTimer = Math.max(0, this.dogPetTimer - dt);
     if (this.heartTimer > 0) this.heartTimer = Math.max(0, this.heartTimer - dt);
@@ -866,19 +913,25 @@ export class StudioEngine {
       if (this.catObj && this.catObj.visible) {
         const b = Math.sin(this.elapsed * 2.1);
         const ex = this.catPetTimer > 0 ? Math.min(1, this.catPetTimer / 0.45) : 0;
-        this.catObj.scale.set(1 + b * 0.015, 1 + b * 0.032 + ex * 0.06, 1 + b * 0.015);
+        this.catObj.scale.set(1 + b * 0.004, 1 + b * 0.012 + ex * 0.06, 1 + b * 0.004);
         const hoverY = this.hoveredZone === 'cat' && this.activePointers.size === 0 ? 0.018 : 0;
         this.catObj.position.y = THREE.MathUtils.lerp(this.catObj.position.y, this.catBaseY + hoverY, liftLerp);
       }
 
       if (this.dogObj && this.dogObj.visible) {
-        const b = Math.sin(this.elapsed * 2.6 + 1.0);
-        const ex = this.dogPetTimer > 0 ? Math.min(1, this.dogPetTimer / 0.45) : 0;
-        const hop = this.dogPetTimer > 0 ? Math.abs(Math.sin(this.elapsed * 11)) * 0.065 * ex : 0;
-        const hoverY = this.hoveredZone === 'dog' && this.activePointers.size === 0 ? 0.022 : 0;
-        this.dogObj.position.y = this.dogBaseY + hop + hoverY;
-        this.dogObj.scale.set(1 + b * 0.012, 1 + b * 0.024, 1 + b * 0.012);
-        this.dogObj.rotation.y = Math.sin(this.elapsed * (ex > 0 ? 9.5 : 1.4)) * (ex > 0 ? 0.14 : 0.025);
+        const t = 1.8 - this.dogPetTimer;
+        const joy = THREE.MathUtils.smoothstep(t, 0, .2) * THREE.MathUtils.smoothstep(this.dogPetTimer, 0, .55);
+        const watching = this.hoveredZone === 'dog' && this.activePointers.size === 0;
+        this.dogObj.scale.y = 1 + .008 * Math.sin(this.elapsed * 2.6);
+        if (this.dogHead) {
+          const tilt = (watching ? -.095 : 0) + joy * .29;
+          this.dogHead.rotation.z = THREE.MathUtils.lerp(this.dogHead.rotation.z, tilt, liftLerp);
+          this.dogHead.rotation.x = -.08 * joy * Math.sin(t * 9);
+          this.dogHead.rotation.y = .034 * Math.sin(this.elapsed * 1.4);
+        }
+        if (this.dogTail) {
+          this.dogTail.rotation.y = .10 * Math.sin(this.elapsed * 3.6) + joy * .69 * Math.sin(t * 17);
+        }
       }
 
       // Floating celebration hearts above whichever pet was petted
@@ -912,7 +965,7 @@ export class StudioEngine {
         const s = 0.04 + cycle * 0.07;
         puff.mesh.scale.set(s, s, s);
         (puff.mesh.material as THREE.MeshBasicMaterial).opacity =
-          Math.sin(cycle * Math.PI) * (this.activePhase === 'night' ? 0.16 : 0.24);
+          Math.sin(cycle * Math.PI) * (this.activePhase === 'night' ? 0.16 : 0.075);
       }
 
       // Headphone sound waves
@@ -926,34 +979,6 @@ export class StudioEngine {
         });
       }
 
-      // Stars twinkle at night
-      if (this.activePhase === 'night') {
-        this.starMeshes.forEach((st, i) => {
-          (st.material as THREE.MeshBasicMaterial).opacity =
-            0.55 + Math.sin(this.elapsed * 2.5 + i * 1.7) * 0.4;
-        });
-      }
-
-      // Rain / Snow inside window aperture
-      if (this.weather === 'rain') {
-        for (const drop of this.rainDrops) {
-          drop.mesh.position.y -= drop.speed * dt;
-          drop.mesh.position.z -= drop.speed * 0.12 * dt;
-          if (drop.mesh.position.y < 0.72) {
-            drop.mesh.position.y = 2.42;
-            drop.mesh.position.z = -1.12 + ((drop.mesh.position.z + 3.4) % 2.24);
-          }
-        }
-      }
-      if (this.weather === 'snow') {
-        for (const flake of this.snowFlakes) {
-          flake.mesh.position.y -= flake.speed * dt;
-          flake.mesh.position.z += Math.sin(this.elapsed * 1.5 + flake.phase) * flake.drift * dt;
-          if (flake.mesh.position.y < 0.72) flake.mesh.position.y = 2.42;
-          if (flake.mesh.position.z < -1.14) flake.mesh.position.z = 1.12;
-          if (flake.mesh.position.z > 1.14) flake.mesh.position.z = -1.12;
-        }
-      }
     }
 
     this.rig.update(dt, this.reducedMotion);
@@ -983,7 +1008,10 @@ export class StudioEngine {
     window.removeEventListener('blur', this.onWindowBlur);
     document.removeEventListener('visibilitychange', this.onVisibilityChange);
 
+    this.weather.dispose();
+    this.sun.dispose();
     this.audio.dispose();
+    this.modelTextures.forEach((tex) => tex.dispose());
     this.portfolioTex.dispose();
     this.codeTex.dispose();
     this.warmGlowTex.dispose();

@@ -74,6 +74,7 @@ export interface StudioCallbacks {
   onHoverChange: (hover: HoverInfo | null) => void;
   onCalloutsUpdate?: (callouts: ProjectedCallout[]) => void;
   onPhaseChange?: (phase: TimePhase) => void;
+  onLoadError?: () => void;
   onLoadProgress?: (ratio: number) => void;
 }
 
@@ -88,22 +89,22 @@ export const STUDIO_CALLOUT_PINS: CalloutPinSpec[] = [
     id: 'monitor',
     label: '我的作品',
     icon: 'code',
-    anchor3d: [-0.76, 1.35, -1.35],
-    offsetPx: [-54, -92],
+    anchor3d: [-1.218, 1.39, -0.78],
+    offsetPx: [-69, -129],
   },
   {
     id: 'laptop',
     label: '软件下载',
     icon: 'download',
-    anchor3d: [0.26, 2.13, -1.48],
-    offsetPx: [34, -84],
+    anchor3d: [-0.259, 1.939, -1.41],
+    offsetPx: [80, -86],
   },
   {
     id: 'bookshelf',
     label: '资源导航',
     icon: 'compass',
-    anchor3d: [1.82, 1.78, -1.32],
-    offsetPx: [58, -82],
+    anchor3d: [2.139, 1.716, -1.6],
+    offsetPx: [104, -118],
   },
 ];
 
@@ -113,14 +114,14 @@ export const STUDIO_ZONES: Record<StudioZone, ZoneDefinition> = {
     label: '双屏显示器',
     hint: '查看我的作品集',
     tooltipAnchor: [-0.23, 1.82, -1.38],
-    focus: { target: [-0.23, 1.34, -1.38], azimuth: 0.36, zoom: 1.65 },
+    focus: { target: [-0.65, 1.34, -0.76], azimuth: 0.36, zoom: 1.65 },
   },
   laptop: {
     id: 'laptop',
     label: '软件收纳盒 & 主机',
     hint: '软件发布与下载中心',
     tooltipAnchor: [0.10, 2.38, -1.56],
-    focus: { target: [0.08, 2.08, -1.55], azimuth: 0.38, zoom: 1.75 },
+    focus: { target: [-0.39, 1.96, -1.55], azimuth: 0.38, zoom: 1.75 },
   },
   bookshelf: {
     id: 'bookshelf',
@@ -155,35 +156,35 @@ export const STUDIO_ZONES: Record<StudioZone, ZoneDefinition> = {
     label: '百叶窗',
     hint: '切换昼夜与窗外天气',
     tooltipAnchor: [-2.08, 2.38, 0.0],
-    focus: { target: [-1.82, 1.56, 0.0], azimuth: 0.82, zoom: 1.55 },
+    focus: { target: [-1.58, 1.39, -0.24], azimuth: 0.97, zoom: 1.62 },
   },
   speaker: {
     id: 'speaker',
     label: '木架头戴耳机',
     hint: '开关治愈环境音效',
-    tooltipAnchor: [-1.46, 1.38, -1.1],
+    tooltipAnchor: [-1.92, 1.38, -0.34],
     focus: { target: [-1.42, 1.06, -1.12], azimuth: 0.56, zoom: 1.85 },
   },
   keyboard: {
     id: 'keyboard',
     label: '机械键盘',
     hint: '唤起全站聚合搜索',
-    tooltipAnchor: [-0.24, 1.04, -0.98],
-    focus: { target: [-0.24, 0.9, -1.0], azimuth: 0.42, zoom: 1.88 },
+    tooltipAnchor: [-0.37, 1.04, -0.53],
+    focus: { target: [-0.37, 0.9, -0.53], azimuth: 0.42, zoom: 1.88 },
   },
   cat: {
     id: 'cat',
     label: '熟睡的橘猫',
     hint: '点击轻轻抚摸它',
-    tooltipAnchor: [-0.28, 0.38, 0.82],
-    focus: { target: [-0.28, 0.22, 0.82], azimuth: 0.48, zoom: 1.9 },
+    tooltipAnchor: [1.16, 0.42, 0.46],
+    focus: { target: [1.16, 0.22, 0.46], azimuth: 0.48, zoom: 1.9 },
   },
   dog: {
     id: 'dog',
-    label: '比熊犬 · 旺财',
-    hint: '点击摸摸旺财的小圆头',
-    tooltipAnchor: [0.52, 0.54, 0.82],
-    focus: { target: [0.52, 0.3, 0.82], azimuth: 0.36, zoom: 1.9 },
+    label: '白色卷毛小狗',
+    hint: '点击摸摸它的小圆头',
+    tooltipAnchor: [-0.67, 0.75, 1.45],
+    focus: { target: [-0.85, 0.35, 1.36], azimuth: 0.58, zoom: 1.9 },
   },
 };
 

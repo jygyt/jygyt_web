@@ -8,7 +8,7 @@ import { usePortalStore } from '@/stores/usePortalStore';
 import type { NavSite, SoftwareApp } from '@/types/portal';
 import { applySiteProfileHead } from '@/utils/head';
 import { navigatePortal } from '@/utils/navigation';
-import { PHASE_BACKGROUNDS } from './environment';
+import { PHASE_BACKGROUNDS, WEATHER_SKIES } from './environment';
 import { StudioEngine } from './StudioEngine';
 import {
   resolveTimePhase,
@@ -34,10 +34,9 @@ const CAT_MESSAGES = [
 ];
 
 const DOG_MESSAGES = [
-  '旺财开心地摇起了毛茸茸的大尾巴！',
-  '旺财歪着棉花糖小圆头对你笑眯眯的 ～',
-  '旺财蹦跶了一下，抬起小前爪想跟你握手',
-  '旺财晃了晃雪白的蓬松脑袋，好开心！',
+  '小狗开心地摇起了毛茸茸的尾巴！',
+  '小狗歪着脑袋，好奇地看着你。',
+  '摸摸小圆头，尾巴又摇起来了。',
 ];
 
 export default function StudioPage() {
@@ -60,14 +59,15 @@ export default function StudioPage() {
   const [softwareRetry, setSoftwareRetry] = useState(0);
 
   const [webglFailed, setWebglFailed] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [modelProgress, setModelProgress] = useState(0);
   const [activePanel, setActivePanel] = useState<PanelZone | null>(null);
   const [windowControlsOpen, setWindowControlsOpen] = useState(false);
   const [isFocused, setIsFocused] = useState(false);
   const [hoverInfo, setHoverInfo] = useState<HoverInfo | null>(null);
 
-  const [timeMode, setTimeMode] = useState<TimeMode>('auto');
-  const [phase, setPhase] = useState<TimePhase>(() => resolveTimePhase('auto'));
+  const [timeMode, setTimeMode] = useState<TimeMode>('day');
+  const [phase, setPhase] = useState<TimePhase>(() => resolveTimePhase('day'));
   const [weather, setWeather] = useState<WeatherKind>('clear');
   const [audioPlaying, setAudioPlaying] = useState(false);
 
@@ -220,6 +220,7 @@ export default function StudioPage() {
           onHoverChange: (info) => setHoverInfo(info),
           onCalloutsUpdate: (next) => calloutsRef.current?.updatePositions(next),
           onPhaseChange: (nextPhase) => setPhase(nextPhase),
+          onLoadError: () => setLoadFailed(true),
           onLoadProgress: (ratio) => setModelProgress(ratio),
         },
       );
@@ -295,14 +296,6 @@ export default function StudioPage() {
     engineRef.current?.resetView();
   }, []);
 
-  const handleHomeClick = useCallback(() => {
-    if (isFocused || activePanel || windowControlsOpen) {
-      handleResetView();
-    } else {
-      handleZoneSelectRef.current('monitor');
-    }
-  }, [isFocused, activePanel, windowControlsOpen, handleResetView]);
-
   const handleSwitchTo2D = useCallback(() => {
     setPreferredMode('2d');
     navigatePortal('/');
@@ -359,13 +352,14 @@ export default function StudioPage() {
       className="fixed inset-0 overflow-hidden transition-[background] duration-700 select-none"
       style={{ background: PHASE_BACKGROUNDS[phase] }}
     >
-      {/* Soft warm tabletop contact shadow beneath the diorama box */}
-      <div
-        className={`pointer-events-none absolute left-1/2 top-[60%] h-[15%] w-[min(74vw,82vh)] -translate-x-1/2 rounded-[100%] blur-3xl transition-colors duration-700 sm:top-[66%] sm:h-[18%] ${
-          isNight ? 'bg-black/55' : 'bg-[#8d5235]/24'
-        }`}
-      />
-
+      {(['rain', 'snow'] as const).map(kind => (
+        <div
+          key={kind}
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 transition-opacity duration-700 motion-reduce:transition-none"
+          style={{ background: WEATHER_SKIES[kind][phase], opacity: weather === kind ? 1 : 0 }}
+        />
+      ))}
       <canvas
         ref={canvasRef}
         className="absolute inset-0 h-full w-full touch-none"
@@ -381,7 +375,7 @@ export default function StudioPage() {
         onSelect={(zone) => handleZoneSelectRef.current(zone)}
       />
 
-      {!webglFailed && modelProgress < 1 && (
+      {!webglFailed && !loadFailed && modelProgress < 1 && (
         <div className="pointer-events-none fixed inset-0 z-20 flex flex-col items-center justify-center gap-2.5">
           <div className="h-1.5 w-44 overflow-hidden rounded-full bg-white/55 shadow-xs backdrop-blur-sm">
             <div
@@ -396,7 +390,7 @@ export default function StudioPage() {
       )}
 
       <StudioHeader
-        title={profile?.title || 'YUNZAI'}
+        title={studioCfg?.tagline && studioCfg.tagline !== 'PERSONAL STUDIO' ? studioCfg.tagline : 'YUNZAI'}
         timeMode={timeMode}
         phase={phase}
         weather={weather}
@@ -420,10 +414,10 @@ export default function StudioPage() {
         hoverInfo.zone !== 'laptop' &&
         hoverInfo.zone !== 'bookshelf' && <StudioTooltip hover={hoverInfo} phase={phase} />}
 
-      {webglFailed && (
+      {(webglFailed || loadFailed) && (
         <div className="fixed inset-0 z-20 flex items-center justify-center p-6">
           <div className="max-w-sm rounded-3xl border border-[#e8d5bb] bg-[#fffaf0]/95 p-7 text-center text-[#4f3427] shadow-xl">
-            <h2 className="text-base font-bold">当前设备暂不支持 WebGL 3D 渲染</h2>
+            <h2 className="text-base font-bold">{loadFailed ? '工作室模型加载失败' : '当前设备暂不支持 WebGL 3D 渲染'}</h2>
             <p className="mt-2 text-xs leading-relaxed text-[#7c5d4c]">
               你可以切换回轻量高速的 2D 导航模式，所有作品、资源导航与软件下载完全一致。
             </p>
@@ -440,11 +434,11 @@ export default function StudioPage() {
 
       {/* Window Atmosphere Floating Popover */}
       {windowControlsOpen && !webglFailed && (
-        <div className="fixed inset-x-0 bottom-24 z-30 flex justify-center px-4">
+        <div className="fixed inset-x-0 bottom-24 z-30 flex justify-center px-4 md:bottom-32 md:justify-end md:pr-10">
           <div
             role="dialog"
             aria-label="百叶窗昼夜与天气控制"
-            className={`w-full max-w-md rounded-3xl border p-4 shadow-2xl backdrop-blur-xl ${
+            className={`w-full max-w-sm rounded-3xl border p-4 shadow-2xl backdrop-blur-xl ${
               isNight
                 ? 'border-white/15 bg-slate-900/90 text-slate-100'
                 : 'border-white/80 bg-[#fffaf3]/95 text-[#463a2f]'
@@ -454,7 +448,9 @@ export default function StudioPage() {
               <div>
                 <h3 className="text-sm font-bold">百叶窗 · 昼夜与天气</h3>
                 <p className={`text-[11px] ${isNight ? 'text-slate-400' : 'text-[#846f5c]'}`}>
-                  斜射阳光将透过百叶窗在室内投下真实条纹光影
+                  {weather === 'rain' ? '玻璃上挂着雨珠，窗外的山林笼在薄雾里。'
+                    : weather === 'snow' ? '雪花随风飘落，远处的屋顶和松枝积了雪。'
+                    : isNight ? '百叶窗外，星光点点。' : '阳光从百叶窗的缝隙照进工作室。'}
                 </p>
               </div>
               <button
@@ -482,6 +478,7 @@ export default function StudioPage() {
                     <button
                       key={id}
                       type="button"
+                      aria-pressed={active}
                       onClick={() => handleSelectTimeMode(id)}
                       className={`flex cursor-pointer items-center justify-center gap-1 rounded-xl py-2 text-xs font-medium transition-colors ${
                         active
@@ -511,6 +508,7 @@ export default function StudioPage() {
                     <button
                       key={id}
                       type="button"
+                      aria-pressed={active}
                       onClick={() => handleSelectWeather(id)}
                       className={`flex cursor-pointer items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-medium transition-colors ${
                         active
@@ -537,7 +535,7 @@ export default function StudioPage() {
           activePanel={activePanel}
           isFocused={isFocused}
           githubUrl={profile?.github || undefined}
-          onHomeClick={handleHomeClick}
+          onHomeClick={handleResetView}
           onSelectPanel={(zone) => handleZoneSelectRef.current(zone)}
         />
       )}
